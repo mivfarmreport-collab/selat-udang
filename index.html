@@ -1,0 +1,3711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Udang Galah Farm Management</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Google Material Icons & FontAwesome -->
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <style>
+    * {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    /* Hide scrollbars on horizontal pill strips */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Android Ripple-like subtle active state */
+    .tap-card {
+      transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+    }
+    .tap-card:active {
+      transform: scale(0.985);
+    }
+
+    /* Print / PDF Styles */
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-only {
+        display: block !important;
+      }
+      #app-shell {
+        max-width: 100% !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      #main-scroll {
+        padding-bottom: 0 !important;
+      }
+      .print-sheet {
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+      }
+      table {
+        font-size: 11px !important;
+        border-collapse: collapse !important;
+        width: 100% !important;
+      }
+      th, td {
+        border: 1px solid #cbd5e1 !important;
+        padding: 6px 8px !important;
+      }
+      .print-break-inside {
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-900 antialiased">
+
+  <!-- Main Android-Style Mobile/Tablet Responsive App Shell -->
+  <div id="app-shell" class="max-w-2xl mx-auto min-h-screen bg-slate-50 shadow-xl flex flex-col relative">
+
+    <!-- Top Android App Bar -->
+    <header class="no-print sticky top-0 z-30 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white shadow-md">
+      <div class="px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
+        <!-- App Brand -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center shrink-0 text-amber-300">
+            <i class="fa-solid fa-shrimp text-xl"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight truncate">Udang Galah Farm</h1>
+            <p class="text-[11px] text-emerald-200 truncate" id="header-subtitle">Selat Aquaculture • Cycle & Pond Ops</p>
+          </div>
+        </div>
+
+        <!-- Right Controls: Cloud Sync Pill & Role Switch -->
+        <div class="flex items-center gap-2 shrink-0">
+          <!-- Dropbox Sync Status Pill -->
+          <button onclick="openDropboxModal()" id="sync-status-btn"
+            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold transition"
+            title="Dropbox Cloud Sync Settings">
+            <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+            <span id="sync-label">Local</span>
+          </button>
+
+          <!-- Role Selector Badge (USER / ADMIN) -->
+          <button onclick="openRoleModal()" id="role-switch-btn"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow transition">
+            <i id="role-badge-icon" class="fa-solid fa-user text-[11px]"></i>
+            <span id="role-badge-text">USER</span>
+            <i class="fa-solid fa-caret-down text-[10px]"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick-Tap Cycle Filter Strip -->
+      <div class="px-4 pb-3 pt-1.5 border-t border-white/10">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
+            <i class="fa-solid fa-arrows-spin text-[9px]"></i> Active Cycle Filter
+          </span>
+          <span id="cycle-summary-chip" class="text-[11px] font-semibold text-amber-200"></span>
+        </div>
+        <div id="cycle-pills-bar" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <!-- Populated dynamically via JS -->
+        </div>
+      </div>
+    </header>
+
+    <!-- Non-Intrusive Toast Banner -->
+    <div id="toast-container" class="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Main Scrollable Viewport -->
+    <main id="main-scroll" class="flex-1 px-3.5 sm:px-5 pt-4 pb-24">
+      <div id="main-view-container">
+        <!-- Dynamic View Content Injected Here -->
+      </div>
+    </main>
+
+    <!-- Android-Style Bottom Navigation Bar -->
+    <nav id="bottom-nav-bar" class="no-print fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-2xl z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+      <div id="bottom-nav-grid" class="grid grid-cols-6 h-16">
+        <!-- Populated dynamically for User Mode or Admin Mode -->
+      </div>
+    </nav>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL 1: ROLE SWITCHER (USER / ADMIN PASSWORD GATE)                     -->
+  <!-- ======================================================================= -->
+  <div id="role-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl border border-slate-100 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">Select Operating Mode</h3>
+          <p class="text-xs text-slate-500">Switch between Field User Entry & Farm Admin</p>
+        </div>
+        <button onclick="closeModal('role-modal')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <button onclick="activateUserRole()" id="btn-mode-user"
+          class="tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2">
+          <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i class="fa-solid fa-clipboard-user text-lg"></i>
+          </div>
+          <div>
+            <div class="font-extrabold text-sm text-slate-900">Field User</div>
+            <div class="text-[11px] text-slate-500">Sampling, Feed, Harvest, Sales & Logs</div>
+          </div>
+        </button>
+
+        <button onclick="revealAdminPasswordInput()" id="btn-mode-admin"
+          class="tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2">
+          <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <i class="fa-solid fa-user-shield text-lg"></i>
+          </div>
+          <div>
+            <div class="font-extrabold text-sm text-slate-900">Farm Admin</div>
+            <div class="text-[11px] text-slate-500">Cycles, Ponds, Feed Formulas & PDF</div>
+          </div>
+        </button>
+      </div>
+
+      <!-- Admin Password Input Box (Never displays default password hint) -->
+      <div id="admin-password-drawer" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
+        <label for="admin-pass-input" class="block text-xs font-extrabold text-amber-950">
+          <i class="fa-solid fa-lock mr-1 text-amber-700"></i> Enter Admin Password
+        </label>
+        <div class="flex gap-2">
+          <input type="password" id="admin-pass-input" inputmode="numeric" autocomplete="off"
+            placeholder="Enter password"
+            onkeydown="if(event.key==='Enter'){ verifyAdminPassword(); }"
+            class="flex-1 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white text-sm font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          <button onclick="verifyAdminPassword()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs shadow">
+            Unlock
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL 2: DROPBOX CONTENT API V2 SYNC & 1-TAP DEVICE LINK                -->
+  <!-- ======================================================================= -->
+  <div id="dropbox-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl p-5 shadow-2xl border border-slate-100 space-y-4">
+      <div class="flex items-center justify-between sticky top-0 bg-white pb-2 border-b border-slate-100 z-10">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center">
+            <i class="fa-brands fa-dropbox text-xl"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900">Dropbox Cloud Sync v2</h3>
+            <p class="text-[11px] text-slate-500">Target File: <code class="font-bold text-sky-700">/data/selat_data.json</code></p>
+          </div>
+        </div>
+        <button onclick="closeModal('dropbox-modal')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Cloud Status Summary Card -->
+      <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] font-bold uppercase text-slate-500">Connection Status</div>
+          <div id="dbx-modal-status-text" class="text-xs font-extrabold text-slate-900 mt-0.5">Not Connected (Local Storage Active)</div>
+          <div id="dbx-last-sync-time" class="text-[11px] text-slate-500 mt-0.5">Last sync: Never</div>
+        </div>
+        <div class="flex gap-1.5">
+          <button onclick="pullFromDropbox(true)" class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center gap-1">
+            <i class="fa-solid fa-cloud-arrow-down text-sky-600"></i> Pull
+          </button>
+          <button onclick="pushToDropbox(true)" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Push
+          </button>
+        </div>
+      </div>
+
+      <!-- Permanent Refresh Token Section (Recommended • Never Expires) -->
+      <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-emerald-950">Permanent Refresh Token</span>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">Recommended • Never Expires</span>
+        </div>
+        <p class="text-[11px] text-emerald-900/80 leading-relaxed">
+          Supports both PKCE (App Key only) and standard OAuth2 (<code class="font-semibold">client_secret</code>) automatic token refresh.
+        </p>
+
+        <div class="space-y-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Refresh Token</label>
+            <input type="password" id="dbx-refresh-token" placeholder="Enter Dropbox OAuth2 Refresh Token"
+              class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500" />
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">App Key</label>
+              <input type="text" id="dbx-app-key" placeholder="Dropbox App Key"
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">App Secret (Optional for PKCE)</label>
+              <input type="password" id="dbx-app-secret" placeholder="Dropbox App Secret"
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Direct Access Token (Optional Fallback) -->
+      <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="flex items-center justify-between">
+          <label class="text-xs font-extrabold text-slate-800">Direct Access Token</label>
+          <span class="text-[10px] font-semibold text-slate-500">Optional Fallback</span>
+        </div>
+        <input type="password" id="dbx-access-token" placeholder="sl.B... (Short-lived token fallback)"
+          class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500" />
+      </div>
+
+      <!-- Save & Connect Action -->
+      <div class="flex gap-2">
+        <button onclick="saveDropboxCredentialsAndConnect()" class="flex-1 py-3 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+          <i class="fa-solid fa-plug-circle-check"></i> Save & Connect Dropbox
+        </button>
+        <button onclick="disconnectDropbox()" class="px-4 py-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs">
+          Clear
+        </button>
+      </div>
+
+      <!-- 1-Tap New Device Sync Link -->
+      <div class="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-indigo-950"><i class="fa-solid fa-mobile-screen-button mr-1.5 text-indigo-600"></i>1-Tap New Device Sync Link</span>
+          <span class="text-[10px] font-bold text-indigo-700">Auto-Hydrates Device</span>
+        </div>
+        <p class="text-[11px] text-indigo-900/80">
+          Generates an encrypted-format URL encoding your Refresh Token, App Key, App Secret, and Access Token so another phone/tablet connects immediately on open.
+        </p>
+        <div class="flex gap-2">
+          <input type="text" id="dbx-device-sync-url" readonly value="Configure credentials above to generate link"
+            class="flex-1 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-[11px] font-mono text-slate-600" />
+          <button onclick="copyDeviceSyncLink()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shrink-0 shadow-xs">
+            <i class="fa-solid fa-copy mr-1"></i> Copy Link
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL 3: SUPERVISOR PASSWORD GATE FOR MY LOGS (AMEND / DELETE)          -->
+  <!-- ======================================================================= -->
+  <div id="log-auth-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-slate-100 space-y-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-shield-halved text-lg"></i>
+        </div>
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">Supervisor Verification</h3>
+          <p id="log-auth-subtitle" class="text-xs text-slate-500">Enter password to authorize log modification</p>
+        </div>
+      </div>
+
+      <input type="password" id="log-auth-password" inputmode="numeric" autocomplete="off"
+        placeholder="Enter password"
+        onkeydown="if(event.key==='Enter'){ verifyLogAuthorization(); }"
+        class="w-full px-4 py-3 rounded-2xl border border-slate-300 text-sm font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+
+      <div class="flex justify-end gap-2 pt-1">
+        <button onclick="closeModal('log-auth-modal')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+          Cancel
+        </button>
+        <button onclick="verifyLogAuthorization()" class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow">
+          Verify & Proceed
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL 4: AMEND / EDIT LOG ENTRY                                         -->
+  <!-- ======================================================================= -->
+  <div id="edit-log-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl border border-slate-100 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <h3 class="text-base font-extrabold text-slate-900">Amend Log Record</h3>
+        <button onclick="closeModal('edit-log-modal')" class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="edit-log-form" onsubmit="saveAmendedLog(event)" class="space-y-3">
+        <div id="edit-log-fields" class="space-y-3"></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeModal('edit-log-modal')" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">Cancel</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow">
+            Save & Sync Cloud
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODAL 5: EXECUTIVE REPORT HARVEST DETAILS DRAWER                        -->
+  <!-- ======================================================================= -->
+  <div id="harvest-details-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4">
+    <div id="harvest-details-modal-content" class="bg-white w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl p-5 shadow-2xl border border-slate-100 space-y-4">
+      <!-- Populated dynamically when an Executive Report row is clicked -->
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- JAVASCRIPT APPLICATION ENGINE                                           -->
+  <!-- ======================================================================= -->
+  <script>
+    // =========================================================================
+    // 1. CONSTANTS & DEFAULT FARM DATA MODEL (CYCLES & PONDS ONLY)
+    // =========================================================================
+    const LOCAL_STATE_KEY = 'ug_farm_selat_state_v3';
+    const LOCAL_DBX_KEY = 'ug_farm_selat_dbx_v3';
+    const DROPBOX_FILE_PATH = '/data/selat_data.json';
+
+    const DEFAULT_FARM_STATE = {
+      meta: {
+        lastUpdated: new Date().toISOString(),
+        version: 3,
+        adminPassword: '1234'
+      },
+      cycles: [
+        {
+          id: 'CYC-2026-01',
+          name: 'Cycle 1 / 2026',
+          startDate: '2026-09-10',
+          status: 'Active',
+          notes: 'Main Grow-Out Production Batch'
+        },
+        {
+          id: 'CYC-2026-02',
+          name: 'Cycle 2 / 2026',
+          startDate: '2026-10-28',
+          status: 'Active',
+          notes: 'Nursery PL Post-Larvae Stocking'
+        }
+      ],
+      ponds: [
+        {
+          id: 'PND-01',
+          cycleId: 'CYC-2026-02',
+          pondNo: 'Pond A1',
+          stage: 'Nursery',
+          sizeM2: 400,
+          densityPerM2: 125,
+          intakeQty: 50000,
+          ageDays: 30,
+          avgWeightG: 1.0,
+          customDailyFeedKg: null,
+          status: 'Active'
+        },
+        {
+          id: 'PND-02',
+          cycleId: 'CYC-2026-01',
+          pondNo: 'Pond A2',
+          stage: 'Grow',
+          sizeM2: 1200,
+          densityPerM2: 25,
+          intakeQty: 30000,
+          ageDays: 78,
+          avgWeightG: 22.5,
+          customDailyFeedKg: null,
+          status: 'Active'
+        },
+        {
+          id: 'PND-03',
+          cycleId: 'CYC-2026-01',
+          pondNo: 'Pond B1',
+          stage: 'Grow',
+          sizeM2: 1500,
+          densityPerM2: 24,
+          intakeQty: 36000,
+          ageDays: 92,
+          avgWeightG: 31.0,
+          customDailyFeedKg: null,
+          status: 'Active'
+        },
+        {
+          id: 'PND-04',
+          cycleId: 'CYC-2026-02',
+          pondNo: 'Pond C1',
+          stage: 'Nursery',
+          sizeM2: 350,
+          densityPerM2: 100,
+          intakeQty: 35000,
+          ageDays: 20,
+          avgWeightG: 0.5,
+          customDailyFeedKg: null,
+          status: 'Active'
+        }
+      ],
+      feedConfig: {
+        nurseryCode1: '901',
+        nurseryCode1Range: 'Day 1 - Day 45',
+        nurseryCode2: '902',
+        nurseryCode2Range: 'Day 45 - Day 60',
+        growCode: '933p',
+        growCodeRange: 'Grow Pond (60d+)',
+        nurseryTable: [
+          { day: 1, weightG: 0.05, ratio: 0.010 },
+          { day: 10, weightG: 0.10, ratio: 0.010 },
+          { day: 20, weightG: 0.50, ratio: 0.040 },
+          { day: 30, weightG: 1.00, ratio: 0.060 },
+          { day: 40, weightG: 1.50, ratio: 0.080 },
+          { day: 50, weightG: 2.00, ratio: 0.120 }
+        ],
+        juvenileTable: [
+          { weightG: 2, ratePct: 6.000 },
+          { weightG: 10, ratePct: 4.788 },
+          { weightG: 20, ratePct: 3.273 },
+          { weightG: 30, ratePct: 1.758 },
+          { weightG: 35, ratePct: 1.000 }
+        ]
+      },
+      logs: [
+        {
+          id: 'LOG-1001',
+          type: 'sampling',
+          date: '2026-11-26',
+          pondId: 'PND-02',
+          cycleId: 'CYC-2026-01',
+          emptyBakulKg: 1.80,
+          grossWeightKg: 4.05,
+          netWeightKg: 2.25,
+          sampledQty: 100,
+          avgWeightG: 22.50,
+          createdAt: '2026-11-26T09:15:00Z'
+        },
+        {
+          id: 'LOG-1002',
+          type: 'feeding',
+          date: '2026-11-27',
+          pondId: 'PND-02',
+          cycleId: 'CYC-2026-01',
+          feedCode: '933p (Grow)',
+          requiredKg: 18.898,
+          morningKg: 5.669,
+          noonKg: 3.780,
+          eveningKg: 9.449,
+          totalFedKg: 18.898,
+          status: 'Done / Complete',
+          createdAt: '2026-11-27T18:45:00Z'
+        },
+        {
+          id: 'LOG-1003',
+          type: 'harvest',
+          date: '2026-11-25',
+          pondId: 'PND-03',
+          cycleId: 'CYC-2026-01',
+          emptyBakulKg: 2.0,
+          bakuls: [27.0, 26.5],
+          totalNetKg: 49.50,
+          estimatedQty: 990,
+          createdAt: '2026-11-25T11:20:00Z'
+        },
+        {
+          id: 'LOG-1004',
+          type: 'sales',
+          date: '2026-11-25',
+          cycleId: 'CYC-2026-01',
+          pondId: 'PND-03',
+          lorryNo: 'NDK 8842',
+          emptyBakulKg: 2.0,
+          bakuls: [27.0, 26.5],
+          totalNetKg: 49.50,
+          createdAt: '2026-11-25T13:00:00Z'
+        }
+      ]
+    };
+
+    // =========================================================================
+    // 2. RUNTIME APPLICATION STATE
+    // =========================================================================
+    let appState = loadLocalFarmState();
+    let dbxCreds = loadDropboxCredentials();
+    let currentRole = 'user'; // 'user' | 'admin'
+    let activeCycleFilter = 'ALL'; // 'ALL' or cycle.id
+    let activeUserTab = 'sampling'; // 'sampling' | 'feeding' | 'harvest' | 'sales' | 'summary' | 'logs'
+    let activeAdminTab = 'cycles'; // 'cycles' | 'ponds' | 'feeds' | 'report'
+    let summarySubView = 'pond'; // 'pond' | 'executive'
+    let logFilterType = 'all'; // 'all' | 'sampling' | 'feeding' | 'harvest' | 'sales'
+
+    // Executive Report filter & sort state
+    let execFilterCycle = 'ALL';
+    let execFilterPondNo = 'ALL';
+    let execSortBy = 'cycle_pond'; // 'cycle_pond' | 'pond_az' | 'harvest_desc' | 'feeds_desc' | 'intake_desc' | 'balance_desc'
+
+    // Dynamic multi-bakul arrays
+    let harvestBakulWeights = [''];
+    let salesBakulWeights = [''];
+
+    // Inline editing & auth state
+    let editingCycleId = null;
+    let confirmDeleteCycleId = null;
+    let pendingLogAuth = null; // { action: 'edit' | 'delete', logId: string }
+    let editingLogId = null;
+
+    // Dropbox sync state
+    let lastDropboxRev = null;
+    let isSyncBusy = false;
+    let backgroundPollTimer = null;
+
+    // =========================================================================
+    // 3. STATE PERSISTENCE & LEGACY SCHEMA MIGRATION
+    // =========================================================================
+    function todayDateISO() {
+      const now = new Date();
+      const tzOffset = now.getTimezoneOffset() * 60000;
+      return new Date(now - tzOffset).toISOString().split('T')[0];
+    }
+
+    function migrateAndNormalizeState(raw) {
+      const base = JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
+      if (!raw || typeof raw !== 'object') return base;
+
+      const cycles = Array.isArray(raw.cycles) && raw.cycles.length > 0
+        ? raw.cycles.map((c, i) => ({
+            id: c.id || `CYC-${Date.now()}-${i}`,
+            name: c.name || `Cycle ${i + 1}`,
+            startDate: c.startDate || todayDateISO(),
+            status: c.status || 'Active',
+            notes: c.notes || ''
+          }))
+        : base.cycles;
+
+      const fallbackCycleId = cycles[0]?.id || 'CYC-2026-01';
+
+      // Flatten legacy houses/ponds structures if present, removing houseId completely
+      let extractedPonds = Array.isArray(raw.ponds) ? raw.ponds : [];
+      if (extractedPonds.length === 0 && Array.isArray(raw.houses)) {
+        raw.houses.forEach(h => {
+          if (Array.isArray(h.ponds)) extractedPonds = extractedPonds.concat(h.ponds);
+        });
+      }
+
+      const ponds = extractedPonds.map((p, idx) => {
+        const sizeM2 = Number(p.sizeM2) || 500;
+        const densityPerM2 = Number(p.densityPerM2) || 25;
+        const intakeQty = Number(p.intakeQty) || Math.round(sizeM2 * densityPerM2);
+        return {
+          id: p.id || `PND-${Date.now()}-${idx}`,
+          cycleId: cycles.some(c => c.id === p.cycleId) ? p.cycleId : fallbackCycleId,
+          pondNo: p.pondNo || `Pond ${idx + 1}`,
+          stage: p.stage === 'Nursery' ? 'Nursery' : 'Grow',
+          sizeM2,
+          densityPerM2,
+          intakeQty,
+          ageDays: Number(p.ageDays) || 1,
+          avgWeightG: Number(p.avgWeightG) || 1.0,
+          customDailyFeedKg: (p.customDailyFeedKg !== null && p.customDailyFeedKg !== '' && !isNaN(Number(p.customDailyFeedKg)))
+            ? Number(p.customDailyFeedKg)
+            : null,
+          status: p.status || 'Active'
+        };
+      });
+
+      const logs = Array.isArray(raw.logs)
+        ? raw.logs.map(l => {
+            const cleaned = { ...l };
+            delete cleaned.houseId;
+            return cleaned;
+          })
+        : base.logs;
+
+      const feedConfig = {
+        ...base.feedConfig,
+        ...(raw.feedConfig || {}),
+        nurseryTable: Array.isArray(raw.feedConfig?.nurseryTable) && raw.feedConfig.nurseryTable.length
+          ? raw.feedConfig.nurseryTable
+          : base.feedConfig.nurseryTable,
+        juvenileTable: Array.isArray(raw.feedConfig?.juvenileTable) && raw.feedConfig.juvenileTable.length
+          ? raw.feedConfig.juvenileTable
+          : base.feedConfig.juvenileTable
+      };
+
+      return {
+        meta: { ...base.meta, ...(raw.meta || {}) },
+        cycles,
+        ponds,
+        feedConfig,
+        logs
+      };
+    }
+
+    function loadLocalFarmState() {
+      try {
+        const stored = localStorage.getItem(LOCAL_STATE_KEY);
+        if (!stored) return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
+        return migrateAndNormalizeState(JSON.parse(stored));
+      } catch (err) {
+        console.error('Failed to load local state:', err);
+        return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
+      }
+    }
+
+    function saveLocalFarmState(bumpTimestamp = true) {
+      if (bumpTimestamp) {
+        appState.meta.lastUpdated = new Date().toISOString();
+      }
+      try {
+        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(appState));
+      } catch (err) {
+        console.error('LocalStorage save error:', err);
+      }
+    }
+
+    // =========================================================================
+    // 4. DROPBOX CONTENT API V2 INTEGRATION & 1-TAP DEVICE LINK
+    // =========================================================================
+    function loadDropboxCredentials() {
+      try {
+        const stored = localStorage.getItem(LOCAL_DBX_KEY);
+        return stored ? JSON.parse(stored) : {
+          refreshToken: '',
+          appKey: '',
+          appSecret: '',
+          accessToken: '',
+          lastSyncedAt: ''
+        };
+      } catch (e) {
+        return { refreshToken: '', appKey: '', appSecret: '', accessToken: '', lastSyncedAt: '' };
+      }
+    }
+
+    function saveDropboxCredentials(creds) {
+      dbxCreds = { ...dbxCreds, ...creds };
+      localStorage.setItem(LOCAL_DBX_KEY, JSON.stringify(dbxCreds));
+      updateDeviceSyncLinkField();
+    }
+
+    function checkUrlDeviceSyncHydration() {
+      try {
+        const hash = window.location.hash || '';
+        const search = window.location.search || '';
+        let encoded = null;
+
+        if (hash.includes('sync=')) {
+          encoded = new URLSearchParams(hash.replace(/^#/, '')).get('sync');
+        } else if (search.includes('sync=')) {
+          encoded = new URLSearchParams(search).get('sync');
+        }
+
+        if (encoded) {
+          const decodedJson = decodeURIComponent(escape(atob(encoded)));
+          const parsed = JSON.parse(decodedJson);
+          if (parsed && (parsed.refreshToken || parsed.accessToken)) {
+            saveDropboxCredentials({
+              refreshToken: parsed.refreshToken || '',
+              appKey: parsed.appKey || '',
+              appSecret: parsed.appSecret || '',
+              accessToken: parsed.accessToken || ''
+            });
+            // Clean URL hash/query without reloading
+            window.history.replaceState({}, document.title, window.location.pathname);
+            showToast('1-Tap Device Sync Link applied! Hydrating cloud data...', 'success');
+          }
+        }
+      } catch (e) {
+        console.warn('Device sync link decode skipped:', e);
+      }
+    }
+
+    function generateDeviceSyncUrl() {
+      const payload = {
+        refreshToken: dbxCreds.refreshToken || '',
+        appKey: dbxCreds.appKey || '',
+        appSecret: dbxCreds.appSecret || '',
+        accessToken: dbxCreds.accessToken || ''
+      };
+      if (!payload.refreshToken && !payload.accessToken) return '';
+      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      const baseUrl = window.location.href.split('#')[0].split('?')[0];
+      return `${baseUrl}#sync=${encodeURIComponent(b64)}`;
+    }
+
+    function updateDeviceSyncLinkField() {
+      const input = document.getElementById('dbx-device-sync-url');
+      if (!input) return;
+      const url = generateDeviceSyncUrl();
+      input.value = url || 'Enter Refresh Token or Access Token above to generate link';
+    }
+
+    function copyDeviceSyncLink() {
+      const input = document.getElementById('dbx-device-sync-url');
+      const url = generateDeviceSyncUrl();
+      if (!url) {
+        showToast('Please configure Dropbox credentials first', 'error');
+        return;
+      }
+      input.value = url;
+      input.select();
+      input.setSelectionRange(0, 99999);
+      try {
+        document.execCommand('copy');
+        showToast('1-Tap New Device Sync Link copied!', 'success');
+      } catch (e) {
+        showToast('Unable to copy automatically — please copy from box', 'info');
+      }
+    }
+
+    function setSyncBadge(state, labelText) {
+      const dot = document.getElementById('sync-dot');
+      const label = document.getElementById('sync-label');
+      const modalText = document.getElementById('dbx-modal-status-text');
+      const lastSyncEl = document.getElementById('dbx-last-sync-time');
+
+      if (!dot || !label) return;
+
+      const styles = {
+        synced: { dot: 'bg-emerald-400', text: labelText || 'Synced' },
+        syncing: { dot: 'bg-amber-400 animate-ping', text: labelText || 'Syncing...' },
+        error: { dot: 'bg-rose-400', text: labelText || 'Token Error' },
+        local: { dot: 'bg-slate-300', text: labelText || 'Local' }
+      };
+      const cfg = styles[state] || styles.local;
+      dot.className = `w-2 h-2 rounded-full ${cfg.dot}`;
+      label.textContent = cfg.text;
+
+      if (modalText) {
+        modalText.textContent =
+          state === 'synced' ? 'Connected to Dropbox (/data/selat_data.json)' :
+          state === 'syncing' ? 'Synchronizing with Dropbox Cloud...' :
+          state === 'error' ? 'Dropbox Authentication / Network Error' :
+          'Not Connected (Operating in Offline/Local Mode)';
+      }
+      if (lastSyncEl) {
+        lastSyncEl.textContent = dbxCreds.lastSyncedAt
+          ? `Last sync: ${new Date(dbxCreds.lastSyncedAt).toLocaleString()}`
+          : 'Last sync: Never';
+      }
+    }
+
+    async function refreshDropboxAccessToken() {
+      if (!dbxCreds.refreshToken || !dbxCreds.appKey) {
+        return dbxCreds.accessToken || null;
+      }
+
+      const params = new URLSearchParams();
+      params.append('grant_type', 'refresh_token');
+      params.append('refresh_token', dbxCreds.refreshToken.trim());
+      params.append('client_id', dbxCreds.appKey.trim());
+      if (dbxCreds.appSecret && dbxCreds.appSecret.trim() !== '') {
+        params.append('client_secret', dbxCreds.appSecret.trim());
+      }
+
+      const response = await fetch('https://api.dropboxapi.com/oauth2/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString()
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(`OAuth2 Refresh Failed (${response.status}): ${errBody}`);
+      }
+
+      const tokenData = await response.json();
+      if (tokenData.access_token) {
+        saveDropboxCredentials({ accessToken: tokenData.access_token });
+        return tokenData.access_token;
+      }
+      return null;
+    }
+
+    async function getValidAccessToken(forceRefresh = false) {
+      if ((forceRefresh || !dbxCreds.accessToken) && dbxCreds.refreshToken && dbxCreds.appKey) {
+        return await refreshDropboxAccessToken();
+      }
+      return dbxCreds.accessToken || null;
+    }
+
+    function hasDropboxConfigured() {
+      return Boolean((dbxCreds.refreshToken && dbxCreds.appKey) || dbxCreds.accessToken);
+    }
+
+    async function pullFromDropbox(manualFeedback = false) {
+      if (!hasDropboxConfigured()) {
+        setSyncBadge('local', 'Local');
+        if (manualFeedback) showToast('Configure Dropbox tokens first', 'info');
+        return;
+      }
+      if (isSyncBusy) return;
+      isSyncBusy = true;
+      setSyncBadge('syncing', 'Syncing...');
+
+      try {
+        let token = await getValidAccessToken(false);
+        let res = await fetch('https://content.dropboxapi.com/2/files/download', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Dropbox-API-Arg': JSON.stringify({ path: DROPBOX_FILE_PATH })
+          }
+        });
+
+        // Auto-retry once via refresh token if 401 expired
+        if (res.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
+          token = await getValidAccessToken(true);
+          res = await fetch('https://content.dropboxapi.com/2/files/download', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Dropbox-API-Arg': JSON.stringify({ path: DROPBOX_FILE_PATH })
+            }
+          });
+        }
+
+        if (res.status === 409) {
+          // File does not exist yet on Dropbox; seed it with current state
+          isSyncBusy = false;
+          await pushToDropbox(manualFeedback);
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(`Dropbox Download HTTP ${res.status}`);
+        }
+
+        const apiResultHeader = res.headers.get('dropbox-api-result');
+        const metaHeader = apiResultHeader ? JSON.parse(apiResultHeader) : null;
+        const remoteJson = await res.json();
+
+        const remoteUpdated = new Date(remoteJson?.meta?.lastUpdated || 0).getTime();
+        const localUpdated = new Date(appState?.meta?.lastUpdated || 0).getTime();
+
+        if (manualFeedback || remoteUpdated > localUpdated || (metaHeader && metaHeader.rev !== lastDropboxRev && remoteUpdated >= localUpdated)) {
+          appState = migrateAndNormalizeState(remoteJson);
+          saveLocalFarmState(false);
+
+          if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
+            activeCycleFilter = 'ALL';
+          }
+
+          // Non-destructive re-render: avoid disrupting active text/number input typing
+          const focusedTag = document.activeElement?.tagName;
+          const isTyping = focusedTag === 'INPUT' || focusedTag === 'TEXTAREA' || focusedTag === 'SELECT';
+          if (!isTyping || manualFeedback) {
+            renderEntireApp();
+          } else {
+            renderCycleFilterBar();
+          }
+        }
+
+        if (metaHeader?.rev) lastDropboxRev = metaHeader.rev;
+        saveDropboxCredentials({ lastSyncedAt: new Date().toISOString() });
+        setSyncBadge('synced', 'Synced');
+        if (manualFeedback) showToast('Hydrated latest data from Dropbox!', 'success');
+      } catch (err) {
+        console.error('Dropbox Pull Error:', err);
+        setSyncBadge('error', 'Sync Err');
+        if (manualFeedback) showToast('Dropbox Pull failed: check credentials', 'error');
+      } finally {
+        isSyncBusy = false;
+      }
+    }
+
+    async function pushToDropbox(manualFeedback = false) {
+      saveLocalFarmState(true);
+
+      if (!hasDropboxConfigured()) {
+        setSyncBadge('local', 'Local');
+        if (manualFeedback) showToast('Saved locally (Dropbox not configured)', 'info');
+        return;
+      }
+
+      isSyncBusy = true;
+      setSyncBadge('syncing', 'Syncing...');
+
+      try {
+        let token = await getValidAccessToken(false);
+        const bodyPayload = JSON.stringify(appState, null, 2);
+
+        let res = await fetch('https://content.dropboxapi.com/2/files/upload', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+            'Dropbox-API-Arg': JSON.stringify({
+              path: DROPBOX_FILE_PATH,
+              mode: 'overwrite',
+              autorename: false,
+              mute: true
+            })
+          },
+          body: bodyPayload
+        });
+
+        if (res.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
+          token = await getValidAccessToken(true);
+          res = await fetch('https://content.dropboxapi.com/2/files/upload', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+              'Dropbox-API-Arg': JSON.stringify({
+                path: DROPBOX_FILE_PATH,
+                mode: 'overwrite',
+                autorename: false,
+                mute: true
+              })
+            },
+            body: bodyPayload
+          });
+        }
+
+        if (!res.ok) {
+          throw new Error(`Dropbox Upload HTTP ${res.status}`);
+        }
+
+        const resultMeta = await res.json();
+        if (resultMeta?.rev) lastDropboxRev = resultMeta.rev;
+        saveDropboxCredentials({ lastSyncedAt: new Date().toISOString() });
+        setSyncBadge('synced', 'Synced');
+        if (manualFeedback) showToast('Synced to /data/selat_data.json!', 'success');
+      } catch (err) {
+        console.error('Dropbox Push Error:', err);
+        setSyncBadge('error', 'Sync Err');
+        if (manualFeedback) showToast('Dropbox Push failed — saved locally', 'error');
+      } finally {
+        isSyncBusy = false;
+      }
+    }
+
+    function openDropboxModal() {
+      document.getElementById('dbx-refresh-token').value = dbxCreds.refreshToken || '';
+      document.getElementById('dbx-app-key').value = dbxCreds.appKey || '';
+      document.getElementById('dbx-app-secret').value = dbxCreds.appSecret || '';
+      document.getElementById('dbx-access-token').value = dbxCreds.accessToken || '';
+      updateDeviceSyncLinkField();
+      setSyncBadge(hasDropboxConfigured() ? 'synced' : 'local');
+      document.getElementById('dropbox-modal').classList.remove('hidden');
+    }
+
+    async function saveDropboxCredentialsAndConnect() {
+      const refreshToken = document.getElementById('dbx-refresh-token').value.trim();
+      const appKey = document.getElementById('dbx-app-key').value.trim();
+      const appSecret = document.getElementById('dbx-app-secret').value.trim();
+      const accessToken = document.getElementById('dbx-access-token').value.trim();
+
+      saveDropboxCredentials({ refreshToken, appKey, appSecret, accessToken });
+      closeModal('dropbox-modal');
+      await pullFromDropbox(true);
+    }
+
+    function disconnectDropbox() {
+      saveDropboxCredentials({ refreshToken: '', appKey: '', appSecret: '', accessToken: '', lastSyncedAt: '' });
+      document.getElementById('dbx-refresh-token').value = '';
+      document.getElementById('dbx-app-key').value = '';
+      document.getElementById('dbx-app-secret').value = '';
+      document.getElementById('dbx-access-token').value = '';
+      setSyncBadge('local', 'Local');
+      showToast('Dropbox credentials cleared', 'info');
+    }
+
+    function startBackgroundPolling() {
+      if (backgroundPollTimer) clearInterval(backgroundPollTimer);
+      backgroundPollTimer = setInterval(() => {
+        if (hasDropboxConfigured() && !document.hidden) {
+          pullFromDropbox(false);
+        }
+      }, 15000);
+    }
+
+    // =========================================================================
+    // 5. AQUACULTURE FORMULAS & POND METRICS ENGINE
+    // =========================================================================
+    function getCycleById(cycleId) {
+      return appState.cycles.find(c => c.id === cycleId) || {
+        id: cycleId || '',
+        name: cycleId || 'Unassigned Cycle',
+        startDate: '',
+        status: 'Active',
+        notes: ''
+      };
+    }
+
+    function getPondById(pondId) {
+      return appState.ponds.find(p => p.id === pondId);
+    }
+
+    function getFilteredPonds() {
+      if (activeCycleFilter === 'ALL') return appState.ponds;
+      return appState.ponds.filter(p => p.cycleId === activeCycleFilter);
+    }
+
+    function getPondCalculatedMetrics(pond) {
+      const pondLogs = appState.logs.filter(l => l.pondId === pond.id);
+
+      const totalFeedKg = Number(
+        pondLogs
+          .filter(l => l.type === 'feeding')
+          .reduce((sum, l) => sum + (Number(l.totalFedKg) || 0), 0)
+          .toFixed(3)
+      );
+
+      const harvestLogs = pondLogs.filter(l => l.type === 'harvest');
+      const totalHarvestKg = Number(
+        harvestLogs.reduce((sum, l) => sum + (Number(l.totalNetKg) || 0), 0).toFixed(2)
+      );
+      const totalHarvestQty = harvestLogs.reduce((sum, l) => sum + (Number(l.estimatedQty) || 0), 0);
+
+      const intakeQty = Number(pond.intakeQty) || 0;
+      const balanceQty = Math.max(0, intakeQty - totalHarvestQty);
+      const densityPerM2 = pond.sizeM2 > 0 ? (intakeQty / pond.sizeM2) : (Number(pond.densityPerM2) || 0);
+      const harvestSurvivalPct = intakeQty > 0 ? ((totalHarvestQty / intakeQty) * 100) : 0;
+
+      return {
+        intakeQty,
+        totalFeedKg,
+        totalHarvestKg,
+        totalHarvestQty,
+        balanceQty,
+        densityPerM2,
+        harvestSurvivalPct
+      };
+    }
+
+    // Interpolate Nursery PL parameters from Admin table
+    function getNurseryFormulaParams(ageDays) {
+      const table = [...appState.feedConfig.nurseryTable].sort((a, b) => a.day - b.day);
+      const d = Math.max(1, Number(ageDays) || 1);
+
+      if (d <= table[0].day) {
+        return { avgWeightG: table[0].weightG, ratio: table[0].ratio };
+      }
+      const last = table[table.length - 1];
+      if (d >= last.day) {
+        // Extrapolate +0.040 ratio per 10 days after day 50
+        const extraIntervals = (d - last.day) / 10;
+        return {
+          avgWeightG: Number((last.weightG + extraIntervals * 0.5).toFixed(2)),
+          ratio: Number((last.ratio + extraIntervals * 0.040).toFixed(4))
+        };
+      }
+
+      for (let i = 0; i < table.length - 1; i++) {
+        const p1 = table[i];
+        const p2 = table[i + 1];
+        if (d >= p1.day && d <= p2.day) {
+          const t = (d - p1.day) / (p2.day - p1.day);
+          return {
+            avgWeightG: Number((p1.weightG + t * (p2.weightG - p1.weightG)).toFixed(2)),
+            ratio: Number((p1.ratio + t * (p2.ratio - p1.ratio)).toFixed(4))
+          };
+        }
+      }
+      return { avgWeightG: 0.05, ratio: 0.010 };
+    }
+
+    // Interpolate Juvenile / Grow Pond Feed Rate % from Admin table
+    function getJuvenileFeedRatePct(avgWeightG) {
+      const table = [...appState.feedConfig.juvenileTable].sort((a, b) => a.weightG - b.weightG);
+      const w = Math.max(0.5, Number(avgWeightG) || 2);
+
+      if (w <= table[0].weightG) return table[0].ratePct;
+      const last = table[table.length - 1];
+      if (w >= last.weightG) return last.ratePct;
+
+      for (let i = 0; i < table.length - 1; i++) {
+        const p1 = table[i];
+        const p2 = table[i + 1];
+        if (w >= p1.weightG && w <= p2.weightG) {
+          const t = (w - p1.weightG) / (p2.weightG - p1.weightG);
+          return Number((p1.ratePct + t * (p2.ratePct - p1.ratePct)).toFixed(3));
+        }
+      }
+      return 3.000;
+    }
+
+    function calculatePondDailyFeed(pond) {
+      if (!pond) {
+        return {
+          requiredKg: 0,
+          feedCode: '-',
+          formulaExplanation: '',
+          split: { morning: 0, noon: 0, evening: 0 }
+        };
+      }
+
+      const metrics = getPondCalculatedMetrics(pond);
+      const activeQty = metrics.balanceQty > 0 ? metrics.balanceQty : pond.intakeQty;
+      const age = Number(pond.ageDays) || 1;
+      const weightG = Number(pond.avgWeightG) || 1;
+
+      let feedCode = '';
+      if (pond.stage === 'Nursery') {
+        feedCode = age <= 45
+          ? `${appState.feedConfig.nurseryCode1} (${appState.feedConfig.nurseryCode1Range})`
+          : `${appState.feedConfig.nurseryCode2} (${appState.feedConfig.nurseryCode2Range})`;
+      } else {
+        feedCode = `${appState.feedConfig.growCode} (${appState.feedConfig.growCodeRange})`;
+      }
+
+      let rawRequiredKg = 0;
+      let formulaExplanation = '';
+
+      if (pond.customDailyFeedKg !== null && pond.customDailyFeedKg !== '' && !isNaN(Number(pond.customDailyFeedKg))) {
+        rawRequiredKg = Number(pond.customDailyFeedKg);
+        formulaExplanation = `Admin Fixed Feed Override: ${rawRequiredKg.toFixed(3)} kg/day`;
+      } else if (pond.stage === 'Nursery') {
+        const { avgWeightG, ratio } = getNurseryFormulaParams(age);
+        // Formula: Daily Feeds (kg) = Ratio * PL qty (scaled to kg if PL count is in thousands)
+        const product = ratio * activeQty;
+        rawRequiredKg = product > 500 ? (product / 1000) : product;
+        formulaExplanation = `Nursery PL Formula (Day ${age}, ~${avgWeightG}g): Ratio ${ratio.toFixed(3)} × ${activeQty.toLocaleString()} PL = ${rawRequiredKg.toFixed(3)} kg`;
+      } else {
+        const ratePct = getJuvenileFeedRatePct(weightG);
+        // Formula: Daily Feeds (kg) = ((udang weight_g * Feed rate %) * Udang qty) / 1000g
+        rawRequiredKg = ((weightG * (ratePct / 100)) * activeQty) / 1000;
+        formulaExplanation = `Juvenile Formula (${weightG}g × ${ratePct.toFixed(3)}% × ${activeQty.toLocaleString()} pcs) = ${rawRequiredKg.toFixed(3)} kg`;
+      }
+
+      const requiredKg = Number(rawRequiredKg.toFixed(3));
+      const morning = Number((requiredKg * 0.30).toFixed(3));
+      const noon = Number((requiredKg * 0.20).toFixed(3));
+      const evening = Number((requiredKg - morning - noon).toFixed(3));
+
+      return {
+        requiredKg,
+        feedCode,
+        formulaExplanation,
+        split: { morning, noon, evening }
+      };
+    }
+
+    // =========================================================================
+    // 6. UI NAVIGATION, ROLE SWITCHING & CYCLE FILTER BAR
+    // =========================================================================
+    function renderCycleFilterBar() {
+      const bar = document.getElementById('cycle-pills-bar');
+      const chip = document.getElementById('cycle-summary-chip');
+      if (!bar) return;
+
+      if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
+        activeCycleFilter = 'ALL';
+      }
+
+      const visiblePonds = getFilteredPonds();
+      if (chip) {
+        chip.textContent = activeCycleFilter === 'ALL'
+          ? `All Cycles • ${visiblePonds.length} Ponds`
+          : `${getCycleById(activeCycleFilter).name} • ${visiblePonds.length} Ponds`;
+      }
+
+      const allButton = `
+        <button onclick="selectCycleFilter('ALL')"
+          class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 border ${
+            activeCycleFilter === 'ALL'
+              ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+              : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+          }">
+          <i class="fa-solid fa-layer-group text-[10px]"></i>
+          <span>All Cycles</span>
+          <span class="opacity-75 text-[10px]">(${appState.ponds.length})</span>
+        </button>
+      `;
+
+      const cycleButtons = appState.cycles.map(c => {
+        const count = appState.ponds.filter(p => p.cycleId === c.id).length;
+        const active = activeCycleFilter === c.id;
+        return `
+          <button onclick="selectCycleFilter('${c.id}')"
+            class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 border ${
+              active
+                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+                : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+            }">
+            <i class="fa-solid fa-arrows-spin text-[10px]"></i>
+            <span>${c.name}</span>
+            <span class="opacity-75 text-[10px]">(${count})</span>
+          </button>
+        `;
+      }).join('');
+
+      bar.innerHTML = allButton + cycleButtons;
+    }
+
+    function selectCycleFilter(cycleId) {
+      activeCycleFilter = cycleId;
+      execFilterCycle = cycleId;
+      execFilterPondNo = 'ALL';
+      harvestBakulWeights = [''];
+      salesBakulWeights = [''];
+      renderEntireApp();
+    }
+
+    function renderBottomNavigation() {
+      const grid = document.getElementById('bottom-nav-grid');
+      if (!grid) return;
+
+      if (currentRole === 'user') {
+        grid.className = 'grid grid-cols-6 h-16';
+        const tabs = [
+          { id: 'sampling', icon: 'scale', label: 'Sampling' },
+          { id: 'feeding', icon: 'restaurant', label: 'Feeding' },
+          { id: 'harvest', icon: 'shopping_basket', label: 'Harvest' },
+          { id: 'sales', icon: 'local_shipping', label: 'Sales' },
+          { id: 'summary', icon: 'analytics', label: 'Summary' },
+          { id: 'logs', icon: 'history', label: 'My Logs' }
+        ];
+        grid.innerHTML = tabs.map(t => {
+          const isActive = activeUserTab === t.id;
+          return `
+            <button onclick="switchUserTab('${t.id}')"
+              class="flex flex-col items-center justify-center gap-0.5 transition relative ${
+                isActive ? 'text-emerald-700 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'
+              }">
+              ${isActive ? '<span class="absolute top-0 w-8 h-1 rounded-b-full bg-emerald-600"></span>' : ''}
+              <span class="material-icons-round text-[20px]">${t.icon}</span>
+              <span class="text-[10px] tracking-tight">${t.label}</span>
+            </button>
+          `;
+        }).join('');
+      } else {
+        grid.className = 'grid grid-cols-4 h-16';
+        const adminTabs = [
+          { id: 'cycles', icon: 'autorenew', label: 'Cycles' },
+          { id: 'ponds', icon: 'water', label: 'Ponds' },
+          { id: 'feeds', icon: 'tune', label: 'Feed Rules' },
+          { id: 'report', icon: 'print', label: 'Print / PDF' }
+        ];
+        grid.innerHTML = adminTabs.map(t => {
+          const isActive = activeAdminTab === t.id;
+          return `
+            <button onclick="switchAdminTab('${t.id}')"
+              class="flex flex-col items-center justify-center gap-0.5 transition relative ${
+                isActive ? 'text-amber-700 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'
+              }">
+              ${isActive ? '<span class="absolute top-0 w-10 h-1 rounded-b-full bg-amber-500"></span>' : ''}
+              <span class="material-icons-round text-[21px]">${t.icon}</span>
+              <span class="text-[11px]">${t.label}</span>
+            </button>
+          `;
+        }).join('');
+      }
+    }
+
+    function switchUserTab(tabId) {
+      activeUserTab = tabId;
+      renderBottomNavigation();
+      renderActiveView();
+    }
+
+    function switchAdminTab(tabId) {
+      activeAdminTab = tabId;
+      renderBottomNavigation();
+      renderActiveView();
+    }
+
+    function openRoleModal() {
+      const userBtn = document.getElementById('btn-mode-user');
+      const adminBtn = document.getElementById('btn-mode-admin');
+      const passDrawer = document.getElementById('admin-password-drawer');
+      const passInput = document.getElementById('admin-pass-input');
+
+      userBtn.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${
+        currentRole === 'user' ? 'border-emerald-600 bg-emerald-50/60' : 'border-slate-200 bg-white'
+      }`;
+      adminBtn.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${
+        currentRole === 'admin' ? 'border-amber-500 bg-amber-50/60' : 'border-slate-200 bg-white'
+      }`;
+
+      passDrawer.classList.add('hidden');
+      passInput.value = '';
+      document.getElementById('role-modal').classList.remove('hidden');
+    }
+
+    function activateUserRole() {
+      currentRole = 'user';
+      updateRoleHeaderBadge();
+      closeModal('role-modal');
+      renderEntireApp();
+      showToast('Switched to Field User Mode', 'info');
+    }
+
+    function revealAdminPasswordInput() {
+      if (currentRole === 'admin') {
+        closeModal('role-modal');
+        return;
+      }
+      const drawer = document.getElementById('admin-password-drawer');
+      drawer.classList.remove('hidden');
+      setTimeout(() => document.getElementById('admin-pass-input').focus(), 80);
+    }
+
+    function verifyAdminPassword() {
+      const entered = document.getElementById('admin-pass-input').value;
+      const expected = appState.meta.adminPassword || '1234';
+      if (entered === expected) {
+        currentRole = 'admin';
+        updateRoleHeaderBadge();
+        closeModal('role-modal');
+        renderEntireApp();
+        showToast('Farm Admin Mode Unlocked', 'success');
+      } else {
+        showToast('Incorrect Admin Password', 'error');
+      }
+    }
+
+    function updateRoleHeaderBadge() {
+      const btn = document.getElementById('role-switch-btn');
+      const icon = document.getElementById('role-badge-icon');
+      const text = document.getElementById('role-badge-text');
+      const sub = document.getElementById('header-subtitle');
+
+      if (currentRole === 'admin') {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950 hover:bg-slate-900 text-amber-300 border border-amber-400/50 font-extrabold text-xs shadow transition';
+        icon.className = 'fa-solid fa-user-shield text-[11px]';
+        text.textContent = 'ADMIN';
+        sub.textContent = 'Admin Control Panel • Settings & PDF';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow transition';
+        icon.className = 'fa-solid fa-user text-[11px]';
+        text.textContent = 'USER';
+        sub.textContent = 'Selat Aquaculture • Cycle & Pond Ops';
+      }
+    }
+
+    function closeModal(modalId) {
+      const el = document.getElementById(modalId);
+      if (el) el.classList.add('hidden');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const palette = {
+        success: 'bg-emerald-900 text-white border-emerald-500',
+        error: 'bg-rose-900 text-white border-rose-500',
+        info: 'bg-slate-900 text-white border-slate-600'
+      };
+      const icons = {
+        success: 'fa-circle-check text-emerald-400',
+        error: 'fa-circle-exclamation text-rose-400',
+        info: 'fa-circle-info text-amber-400'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs font-bold flex items-center gap-2.5 transition-all duration-300 ${palette[type] || palette.info}`;
+      toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info} text-sm"></i><span>${message}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-6px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    // =========================================================================
+    // 7. USER MODE VIEWS (JOTFORM-STYLE DAILY INPUT CARDS)
+    // =========================================================================
+    function renderActiveView() {
+      const container = document.getElementById('main-view-container');
+      if (!container) return;
+
+      if (currentRole === 'admin') {
+        if (activeAdminTab === 'cycles') container.innerHTML = renderAdminCyclesView();
+        else if (activeAdminTab === 'ponds') container.innerHTML = renderAdminPondsView();
+        else if (activeAdminTab === 'feeds') container.innerHTML = renderAdminFeedRulesView();
+        else if (activeAdminTab === 'report') container.innerHTML = renderAdminPrintReportView();
+      } else {
+        if (activeUserTab === 'sampling') container.innerHTML = renderUserSamplingView();
+        else if (activeUserTab === 'feeding') container.innerHTML = renderUserFeedingView();
+        else if (activeUserTab === 'harvest') container.innerHTML = renderUserHarvestView();
+        else if (activeUserTab === 'sales') container.innerHTML = renderUserSalesView();
+        else if (activeUserTab === 'summary') container.innerHTML = renderUserSummaryView();
+        else if (activeUserTab === 'logs') container.innerHTML = renderUserLogsView();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 1: WEIGHT SAMPLING
+    // -------------------------------------------------------------------------
+    function renderUserSamplingView() {
+      const ponds = getFilteredPonds();
+      const firstPond = ponds[0];
+      const firstMetrics = firstPond ? getPondCalculatedMetrics(firstPond) : null;
+      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
+          <div class="bg-gradient-to-r from-emerald-700 to-teal-700 px-5 py-4 text-white">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 01</span>
+              <span class="text-xs font-semibold text-emerald-100">${scopeName}</span>
+            </div>
+            <h2 class="text-lg font-extrabold mt-1.5">Weight Sampling</h2>
+            <p class="text-xs text-emerald-100/90">Measure sample bakul net weight & udang count to calculate Average Body Weight (g)</p>
+          </div>
+
+          <form onsubmit="handleSamplingSubmit(event)" class="p-5 space-y-4">
+            <!-- Date (Auto) -->
+            <div>
+              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
+              <input type="date" id="samp-date" value="${todayDateISO()}" required
+                class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+            </div>
+
+            <!-- Select Pond -->
+            <div>
+              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Select Pond</label>
+              <select id="samp-pond-id" onchange="onSamplingPondChange()" required
+                class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+                ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
+                  <option value="${p.id}">${p.pondNo} (${p.stage}) — ${getCycleById(p.cycleId).name}</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <!-- Auto Display: Numbers of Udang & Age -->
+            <div id="samp-pond-info-card" class="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+              ${firstPond ? `
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Numbers of Udang</div>
+                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstMetrics.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
+                </div>
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age</div>
+                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstPond.ageDays} <span class="text-xs font-semibold text-slate-500">Days (${firstPond.stage})</span></div>
+                </div>
+              ` : `<div class="col-span-2 text-xs text-slate-500">No ponds configured for this cycle.</div>`}
+            </div>
+
+            <!-- Bakul & Sample Count Inputs -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul (kg)</label>
+                <input type="number" step="0.01" min="0" id="samp-empty-kg" placeholder="0.00" oninput="recalcSamplingLive()" required
+                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">4. Gross Weight (kg)</label>
+                <input type="number" step="0.01" min="0" id="samp-gross-kg" placeholder="0.00" oninput="recalcSamplingLive()" required
+                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">5. Number of Udang</label>
+                <input type="number" step="1" min="1" id="samp-udang-qty" placeholder="e.g. 100" oninput="recalcSamplingLive()" required
+                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+              </div>
+            </div>
+
+            <!-- Live Calculation Result Banner -->
+            <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3 items-center">
+              <div>
+                <div class="text-[10px] font-bold uppercase text-slate-400">Sample Net Weight</div>
+                <div id="samp-live-net" class="text-lg font-extrabold text-white mt-0.5">0.00 kg</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[10px] font-bold uppercase text-amber-300">Udang Average Weight</div>
+                <div id="samp-live-avg" class="text-2xl font-extrabold text-amber-400 mt-0.5">0.00 g</div>
+              </div>
+            </div>
+
+            <!-- Option to Sync Avg Weight to Pond Master -->
+            <label class="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <input type="checkbox" id="samp-update-pond-avg" checked class="w-4 h-4 accent-emerald-600 rounded" />
+              <span class="text-xs font-bold text-slate-700">Auto-update pond's current Average Weight (g) for Daily Feeding formula</span>
+            </label>
+
+            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
+              class="w-full py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-700/20 transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-cloud-arrow-up"></i>
+              <span>Submit Weight Sampling</span>
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function onSamplingPondChange() {
+      const pondId = document.getElementById('samp-pond-id')?.value;
+      const pond = getPondById(pondId);
+      const card = document.getElementById('samp-pond-info-card');
+      if (!pond || !card) return;
+
+      const m = getPondCalculatedMetrics(pond);
+      card.innerHTML = `
+        <div>
+          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Numbers of Udang</div>
+          <div class="text-base font-extrabold text-slate-900 mt-0.5">${m.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
+        </div>
+        <div>
+          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age</div>
+          <div class="text-base font-extrabold text-slate-900 mt-0.5">${pond.ageDays} <span class="text-xs font-semibold text-slate-500">Days (${pond.stage})</span></div>
+        </div>
+      `;
+    }
+
+    function recalcSamplingLive() {
+      const emptyKg = parseFloat(document.getElementById('samp-empty-kg')?.value) || 0;
+      const grossKg = parseFloat(document.getElementById('samp-gross-kg')?.value) || 0;
+      const qty = parseInt(document.getElementById('samp-udang-qty')?.value, 10) || 0;
+
+      const netKg = Math.max(0, grossKg - emptyKg);
+      const avgG = qty > 0 ? ((netKg * 1000) / qty) : 0;
+
+      document.getElementById('samp-live-net').textContent = `${netKg.toFixed(2)} kg`;
+      document.getElementById('samp-live-avg').textContent = `${avgG.toFixed(2)} g`;
+    }
+
+    async function handleSamplingSubmit(e) {
+      e.preventDefault();
+      const date = document.getElementById('samp-date').value;
+      const pondId = document.getElementById('samp-pond-id').value;
+      const pond = getPondById(pondId);
+      if (!pond) return;
+
+      const emptyBakulKg = parseFloat(document.getElementById('samp-empty-kg').value) || 0;
+      const grossWeightKg = parseFloat(document.getElementById('samp-gross-kg').value) || 0;
+      const sampledQty = parseInt(document.getElementById('samp-udang-qty').value, 10) || 0;
+      const shouldUpdatePond = document.getElementById('samp-update-pond-avg').checked;
+
+      if (grossWeightKg <= emptyBakulKg || sampledQty <= 0) {
+        showToast('Gross weight must exceed empty bakul & udang qty > 0', 'error');
+        return;
+      }
+
+      const netWeightKg = Number((grossWeightKg - emptyBakulKg).toFixed(2));
+      const avgWeightG = Number(((netWeightKg * 1000) / sampledQty).toFixed(2));
+
+      if (shouldUpdatePond) {
+        pond.avgWeightG = avgWeightG;
+      }
+
+      appState.logs.unshift({
+        id: 'LOG-' + Date.now(),
+        type: 'sampling',
+        date,
+        pondId: pond.id,
+        cycleId: pond.cycleId,
+        emptyBakulKg,
+        grossWeightKg,
+        netWeightKg,
+        sampledQty,
+        avgWeightG,
+        createdAt: new Date().toISOString()
+      });
+
+      showToast(`Sampling saved! Avg Weight: ${avgWeightG.toFixed(2)} g`, 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 2: DAILY FEEDING (3 DECIMAL PLACES)
+    // -------------------------------------------------------------------------
+    function renderUserFeedingView() {
+      const ponds = getFilteredPonds();
+      const firstPond = ponds[0];
+      const calc = firstPond ? calculatePondDailyFeed(firstPond) : null;
+      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
+          <div class="bg-gradient-to-r from-amber-600 to-orange-600 px-5 py-4 text-white">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 02</span>
+              <span class="text-xs font-semibold text-amber-100">${scopeName}</span>
+            </div>
+            <h2 class="text-lg font-extrabold mt-1.5">Daily Feeding</h2>
+            <p class="text-xs text-amber-50/90">Automated Nursery & Juvenile feed formula • 30% AM / 20% Noon / 50% PM</p>
+          </div>
+
+          <form onsubmit="handleDailyFeedingSubmit(event)" class="p-5 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
+                <input type="date" id="feed-date" value="${todayDateISO()}" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none" />
+              </div>
+
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Select Pond</label>
+                <select id="feed-pond-id" onchange="onFeedingPondChange()" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none">
+                  ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
+                    <option value="${p.id}">${p.pondNo} (${p.stage}) — ${getCycleById(p.cycleId).name}</option>
+                  `).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div id="feed-dynamic-section">
+              ${firstPond ? buildDailyFeedingPanelHTML(firstPond, calc) : `<div class="p-4 rounded-2xl bg-slate-100 text-xs text-slate-500">No ponds available for this cycle.</div>`}
+            </div>
+
+            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
+              class="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-amber-600/20 transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-check-double"></i>
+              <span>Confirm Daily Feeding & Sync</span>
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function buildDailyFeedingPanelHTML(pond, calc) {
+      const m = getPondCalculatedMetrics(pond);
+      const reqStr = calc.requiredKg.toFixed(3);
+      const amStr = calc.split.morning.toFixed(3);
+      const noonStr = calc.split.noon.toFixed(3);
+      const pmStr = calc.split.evening.toFixed(3);
+
+      return `
+        <div class="space-y-4">
+          <!-- Pond Prawn Qty, Stage & Age Info -->
+          <div class="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-500">Numbers of Prawn</div>
+              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${m.balanceQty.toLocaleString()}</div>
+            </div>
+            <div class="border-x border-slate-200">
+              <div class="text-[10px] font-bold uppercase text-slate-500">Stage & Age</div>
+              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${pond.stage} • ${pond.ageDays}d</div>
+            </div>
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-500">Feed Code</div>
+              <div class="text-xs font-extrabold text-amber-700 mt-0.5">${calc.feedCode}</div>
+            </div>
+          </div>
+
+          <!-- Daily Required Feed (3 Decimal Places) & 30/20/50 Split -->
+          <div class="p-4 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Daily Required Feed (100%)</div>
+                <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">${calc.formulaExplanation}</div>
+              </div>
+              <div class="text-right shrink-0">
+                <span class="text-2xl font-extrabold text-amber-400">${reqStr}</span>
+                <span class="text-xs font-bold text-slate-300">kg</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-white/10 text-center">
+              <div class="p-2 rounded-xl bg-white/10">
+                <div class="text-[10px] font-bold text-amber-200">7–8 AM (30%)</div>
+                <div class="text-sm font-extrabold mt-0.5">${amStr} kg</div>
+              </div>
+              <div class="p-2 rounded-xl bg-white/10">
+                <div class="text-[10px] font-bold text-amber-200">12–1 PM (20%)</div>
+                <div class="text-sm font-extrabold mt-0.5">${noonStr} kg</div>
+              </div>
+              <div class="p-2 rounded-xl bg-white/10">
+                <div class="text-[10px] font-bold text-amber-200">6–7 PM (50%)</div>
+                <div class="text-sm font-extrabold mt-0.5">${pmStr} kg</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Confirm User Actual Feed Input by Kg (3 Decimal Places) -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-extrabold text-slate-800">Confirm Actual Feed Dispensed (kg)</label>
+              <button type="button" onclick="fillRecommendedSplits(${amStr}, ${noonStr}, ${pmStr}, ${reqStr})"
+                class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">
+                Fill Recommended 100%
+              </button>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <label class="block text-[10px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
+                <input type="number" step="0.001" min="0" id="feed-input-am" value="${amStr}" oninput="recalcActualFeedTotal(${reqStr})"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
+              </div>
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <label class="block text-[10px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
+                <input type="number" step="0.001" min="0" id="feed-input-noon" value="${noonStr}" oninput="recalcActualFeedTotal(${reqStr})"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
+              </div>
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <label class="block text-[10px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
+                <input type="number" step="0.001" min="0" id="feed-input-pm" value="${pmStr}" oninput="recalcActualFeedTotal(${reqStr})"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
+              </div>
+            </div>
+
+            <!-- Actual Feed Summary & Done/Complete Toggle -->
+            <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="text-[10px] font-extrabold uppercase text-emerald-800">Actual Feed Total</div>
+                <div class="flex items-baseline gap-2">
+                  <span id="feed-actual-total-text" class="text-base font-extrabold text-emerald-900">${reqStr} kg</span>
+                  <span id="feed-variance-text" class="text-[11px] font-bold text-emerald-700">(0.000 kg diff)</span>
+                </div>
+              </div>
+              <select id="feed-completion-status" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold focus:outline-none">
+                <option value="Done / Complete">✓ Done / Complete</option>
+                <option value="Partial Slot Done">⏳ Partial Slot Done</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function onFeedingPondChange() {
+      const pondId = document.getElementById('feed-pond-id')?.value;
+      const pond = getPondById(pondId);
+      const container = document.getElementById('feed-dynamic-section');
+      if (!pond || !container) return;
+      const calc = calculatePondDailyFeed(pond);
+      container.innerHTML = buildDailyFeedingPanelHTML(pond, calc);
+    }
+
+    function fillRecommendedSplits(am, noon, pm, req) {
+      document.getElementById('feed-input-am').value = Number(am).toFixed(3);
+      document.getElementById('feed-input-noon').value = Number(noon).toFixed(3);
+      document.getElementById('feed-input-pm').value = Number(pm).toFixed(3);
+      recalcActualFeedTotal(req);
+    }
+
+    function recalcActualFeedTotal(requiredKg) {
+      const am = parseFloat(document.getElementById('feed-input-am')?.value) || 0;
+      const noon = parseFloat(document.getElementById('feed-input-noon')?.value) || 0;
+      const pm = parseFloat(document.getElementById('feed-input-pm')?.value) || 0;
+
+      const actualTotal = am + noon + pm;
+      const diff = actualTotal - (Number(requiredKg) || 0);
+
+      const totalEl = document.getElementById('feed-actual-total-text');
+      const diffEl = document.getElementById('feed-variance-text');
+      if (totalEl) totalEl.textContent = `${actualTotal.toFixed(3)} kg`;
+      if (diffEl) {
+        const sign = diff > 0 ? '+' : '';
+        diffEl.textContent = `(${sign}${diff.toFixed(3)} kg diff)`;
+      }
+    }
+
+    async function handleDailyFeedingSubmit(e) {
+      e.preventDefault();
+      const date = document.getElementById('feed-date').value;
+      const pondId = document.getElementById('feed-pond-id').value;
+      const pond = getPondById(pondId);
+      if (!pond) return;
+
+      const calc = calculatePondDailyFeed(pond);
+      const morningKg = Number((parseFloat(document.getElementById('feed-input-am').value) || 0).toFixed(3));
+      const noonKg = Number((parseFloat(document.getElementById('feed-input-noon').value) || 0).toFixed(3));
+      const eveningKg = Number((parseFloat(document.getElementById('feed-input-pm').value) || 0).toFixed(3));
+      const totalFedKg = Number((morningKg + noonKg + eveningKg).toFixed(3));
+      const status = document.getElementById('feed-completion-status').value;
+
+      appState.logs.unshift({
+        id: 'LOG-' + Date.now(),
+        type: 'feeding',
+        date,
+        pondId: pond.id,
+        cycleId: pond.cycleId,
+        feedCode: calc.feedCode,
+        requiredKg: Number(calc.requiredKg.toFixed(3)),
+        morningKg,
+        noonKg,
+        eveningKg,
+        totalFedKg,
+        status,
+        createdAt: new Date().toISOString()
+      });
+
+      showToast(`Feeding (${totalFedKg.toFixed(3)} kg) confirmed & synced!`, 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 3: HARVEST (1 KG = 20 PCS UDANG)
+    // -------------------------------------------------------------------------
+    function renderUserHarvestView() {
+      const ponds = getFilteredPonds();
+      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
+          <div class="bg-gradient-to-r from-cyan-700 to-blue-700 px-5 py-4 text-white">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 03</span>
+              <span class="text-xs font-semibold text-cyan-100">${scopeName}</span>
+            </div>
+            <h2 class="text-lg font-extrabold mt-1.5">Harvest Weighing</h2>
+            <p class="text-xs text-cyan-100/90">Multi-bakul gross weight entry • Auto Qty calculation (1 kg = 20 pcs udang)</p>
+          </div>
+
+          <form onsubmit="handleHarvestSubmit(event)" class="p-5 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
+                <input type="date" id="harv-date" value="${todayDateISO()}" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900" />
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Pond Number</label>
+                <select id="harv-pond-id" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900">
+                  ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
+                    <option value="${p.id}">${p.pondNo} — ${getCycleById(p.cycleId).name}</option>
+                  `).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul Weight (kg per bakul)</label>
+              <input type="number" step="0.01" min="0" id="harv-empty-kg" value="2.00" oninput="recalcHarvestTotals()" required
+                class="w-full px-4 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900" />
+            </div>
+
+            <!-- Dynamic Multi-Bakul Gross Weights -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-extrabold text-slate-700">4. Gross Weight Each Bakul (kg)</label>
+                <button type="button" onclick="addHarvestBakulRow()"
+                  class="px-3 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 text-xs font-extrabold">
+                  + Add Bakul
+                </button>
+              </div>
+
+              <div id="harv-bakuls-list" class="space-y-2">
+                ${renderBakulInputRows('harvest', harvestBakulWeights)}
+              </div>
+            </div>
+
+            <!-- Live Harvest Summary Card -->
+            <div class="p-4 rounded-2xl bg-slate-900 text-white space-y-2">
+              <div class="flex justify-between text-xs text-slate-300">
+                <span>Total Gross: <b id="harv-live-gross" class="text-white">0.00 kg</b></span>
+                <span>Total Tare: <b id="harv-live-tare" class="text-white">0.00 kg</b></span>
+              </div>
+              <div class="grid grid-cols-2 gap-3 pt-2 border-t border-white/10">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-cyan-300">Total Net Weight</div>
+                  <div id="harv-live-net" class="text-xl font-extrabold text-white mt-0.5">0.00 kg</div>
+                </div>
+                <div class="text-right">
+                  <div class="text-[10px] font-bold uppercase text-amber-300">Est. Qty (1kg = 20pcs)</div>
+                  <div id="harv-live-qty" class="text-xl font-extrabold text-amber-400 mt-0.5">0 pcs</div>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
+              class="w-full py-3.5 rounded-2xl bg-cyan-700 hover:bg-cyan-800 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-cyan-700/20 transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-basket-shopping"></i>
+              <span>Submit Harvest & Sync Dropbox</span>
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function renderBakulInputRows(mode, arr) {
+      return arr.map((val, idx) => `
+        <div class="flex items-center gap-2">
+          <span class="w-16 text-xs font-extrabold text-slate-500 shrink-0">Bakul #${idx + 1}</span>
+          <input type="number" step="0.01" min="0" placeholder="Gross kg"
+            value="${val}"
+            oninput="updateBakulValue('${mode}', ${idx}, this.value)"
+            class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-cyan-500 focus:outline-none" />
+          ${arr.length > 1 ? `
+            <button type="button" onclick="removeBakulRow('${mode}', ${idx})"
+              class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-trash-can text-xs"></i>
+            </button>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function addHarvestBakulRow() {
+      harvestBakulWeights.push('');
+      document.getElementById('harv-bakuls-list').innerHTML = renderBakulInputRows('harvest', harvestBakulWeights);
+    }
+
+    function addSalesBakulRow() {
+      salesBakulWeights.push('');
+      document.getElementById('sales-bakuls-list').innerHTML = renderBakulInputRows('sales', salesBakulWeights);
+    }
+
+    function updateBakulValue(mode, index, val) {
+      if (mode === 'harvest') {
+        harvestBakulWeights[index] = val;
+        recalcHarvestTotals();
+      } else {
+        salesBakulWeights[index] = val;
+        recalcSalesTotals();
+      }
+    }
+
+    function removeBakulRow(mode, index) {
+      if (mode === 'harvest') {
+        harvestBakulWeights.splice(index, 1);
+        document.getElementById('harv-bakuls-list').innerHTML = renderBakulInputRows('harvest', harvestBakulWeights);
+        recalcHarvestTotals();
+      } else {
+        salesBakulWeights.splice(index, 1);
+        document.getElementById('sales-bakuls-list').innerHTML = renderBakulInputRows('sales', salesBakulWeights);
+        recalcSalesTotals();
+      }
+    }
+
+    function recalcHarvestTotals() {
+      const emptyKg = parseFloat(document.getElementById('harv-empty-kg')?.value) || 0;
+      const validWeights = harvestBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
+      const totalGross = validWeights.reduce((a, b) => a + b, 0);
+      const totalTare = validWeights.length * emptyKg;
+      const totalNet = Math.max(0, totalGross - totalTare);
+      const estQty = Math.round(totalNet * 20);
+
+      document.getElementById('harv-live-gross').textContent = `${totalGross.toFixed(2)} kg`;
+      document.getElementById('harv-live-tare').textContent = `${totalTare.toFixed(2)} kg`;
+      document.getElementById('harv-live-net').textContent = `${totalNet.toFixed(2)} kg`;
+      document.getElementById('harv-live-qty').textContent = `${estQty.toLocaleString()} pcs`;
+    }
+
+    async function handleHarvestSubmit(e) {
+      e.preventDefault();
+      const date = document.getElementById('harv-date').value;
+      const pondId = document.getElementById('harv-pond-id').value;
+      const pond = getPondById(pondId);
+      if (!pond) return;
+
+      const emptyBakulKg = parseFloat(document.getElementById('harv-empty-kg').value) || 0;
+      const bakuls = harvestBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
+
+      if (bakuls.length === 0) {
+        showToast('Please enter at least one bakul gross weight', 'error');
+        return;
+      }
+
+      const totalNetKg = Number(bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2));
+      const estimatedQty = Math.round(totalNetKg * 20);
+
+      appState.logs.unshift({
+        id: 'LOG-' + Date.now(),
+        type: 'harvest',
+        date,
+        pondId: pond.id,
+        cycleId: pond.cycleId,
+        emptyBakulKg,
+        bakuls,
+        totalNetKg,
+        estimatedQty,
+        createdAt: new Date().toISOString()
+      });
+
+      harvestBakulWeights = [''];
+      showToast(`Harvest recorded: ${totalNetKg.toFixed(2)} kg (${estimatedQty.toLocaleString()} pcs)`, 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 4: SALES & WHATSAPP DISPATCH SHARE
+    // -------------------------------------------------------------------------
+    function renderUserSalesView() {
+      const ponds = getFilteredPonds();
+      const defaultCycleId = activeCycleFilter !== 'ALL' ? activeCycleFilter : (appState.cycles[0]?.id || '');
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
+          <div class="bg-gradient-to-r from-indigo-700 to-violet-700 px-5 py-4 text-white">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 04</span>
+              <span class="text-xs font-semibold text-indigo-100">Lorry Dispatch</span>
+            </div>
+            <h2 class="text-lg font-extrabold mt-1.5">Sales & Dispatch</h2>
+            <p class="text-xs text-indigo-100/90">Weigh outgoing lorry bakuls & share instant WhatsApp Sales Report</p>
+          </div>
+
+          <form onsubmit="handleSalesSubmit(event)" class="p-5 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
+                <input type="date" id="sales-date" value="${todayDateISO()}" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900" />
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Lorry Number</label>
+                <input type="text" id="sales-lorry-no" placeholder="e.g. NDK 8842" required
+                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 uppercase text-sm font-extrabold text-slate-900" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">Cycle Reference</label>
+                <select id="sales-cycle-id" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-800">
+                  ${appState.cycles.map(c => `<option value="${c.id}" ${c.id === defaultCycleId ? 'selected' : ''}>${c.name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">Pond Reference (Optional)</label>
+                <select id="sales-pond-id" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-800">
+                  <option value="">All / Mixed Ponds</option>
+                  ${ponds.map(p => `<option value="${p.id}">${p.pondNo}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul Weight (kg per bakul)</label>
+              <input type="number" step="0.01" min="0" id="sales-empty-kg" value="2.00" oninput="recalcSalesTotals()" required
+                class="w-full px-4 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900" />
+            </div>
+
+            <!-- Dynamic Multi-Bakul Gross Weights -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-extrabold text-slate-700">4. Gross Weight Each Bakul (kg)</label>
+                <button type="button" onclick="addSalesBakulRow()"
+                  class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold">
+                  + Add Bakul
+                </button>
+              </div>
+              <div id="sales-bakuls-list" class="space-y-2">
+                ${renderBakulInputRows('sales', salesBakulWeights)}
+              </div>
+            </div>
+
+            <!-- Live Total Net Weight Display -->
+            <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <div class="text-[10px] font-bold uppercase text-indigo-300">Total Net Weight</div>
+                <div class="text-xs text-slate-400 mt-0.5"><span id="sales-live-count">0</span> Bakuls weighed</div>
+              </div>
+              <div class="text-right">
+                <span id="sales-live-net" class="text-2xl font-extrabold text-amber-400">0.00</span>
+                <span class="text-xs font-bold text-slate-300">KG</span>
+              </div>
+            </div>
+
+            <!-- Submit & Share to WhatsApp -->
+            <button type="submit"
+              class="w-full py-3.5 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] active:scale-[0.99] text-slate-950 font-extrabold text-sm shadow-lg transition flex items-center justify-center gap-2">
+              <i class="fa-brands fa-whatsapp text-lg"></i>
+              <span>SUBMIT & Share Sales Report to WhatsApp</span>
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function recalcSalesTotals() {
+      const emptyKg = parseFloat(document.getElementById('sales-empty-kg')?.value) || 0;
+      const validWeights = salesBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
+      const totalGross = validWeights.reduce((a, b) => a + b, 0);
+      const totalTare = validWeights.length * emptyKg;
+      const totalNet = Math.max(0, totalGross - totalTare);
+
+      document.getElementById('sales-live-count').textContent = validWeights.length;
+      document.getElementById('sales-live-net').textContent = totalNet.toFixed(2);
+    }
+
+    async function handleSalesSubmit(e) {
+      e.preventDefault();
+      const date = document.getElementById('sales-date').value;
+      const lorryNo = document.getElementById('sales-lorry-no').value.trim().toUpperCase();
+      const cycleId = document.getElementById('sales-cycle-id').value;
+      const pondId = document.getElementById('sales-pond-id').value;
+      const emptyBakulKg = parseFloat(document.getElementById('sales-empty-kg').value) || 0;
+      const bakuls = salesBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
+
+      if (bakuls.length === 0) {
+        showToast('Enter at least one bakul gross weight', 'error');
+        return;
+      }
+
+      const totalNetKg = Number(bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2));
+      const cycle = cycleId ? getCycleById(cycleId) : null;
+      const pond = pondId ? getPondById(pondId) : null;
+
+      appState.logs.unshift({
+        id: 'LOG-' + Date.now(),
+        type: 'sales',
+        date,
+        cycleId,
+        pondId,
+        lorryNo,
+        emptyBakulKg,
+        bakuls,
+        totalNetKg,
+        createdAt: new Date().toISOString()
+      });
+
+      const waMessage =
+        `*UDANG GALAH SALES DISPATCH REPORT*\n` +
+        `Date: ${date}\n` +
+        (cycle ? `Cycle: ${cycle.name}\n` : '') +
+        (pond ? `Pond: ${pond.pondNo}\n` : '') +
+        `Lorry Number: *${lorryNo}*\n` +
+        `Bakul Count: ${bakuls.length} (Empty Tare: ${emptyBakulKg.toFixed(2)} kg)\n` +
+        `Gross Weights (kg): ${bakuls.map(b => b.toFixed(2)).join(', ')}\n` +
+        `*TOTAL NET WEIGHT: ${totalNetKg.toFixed(2)} KG*`;
+
+      salesBakulWeights = [''];
+      showToast('Sales saved! Opening WhatsApp share...', 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+
+      window.open(`https://wa.me/?text=${encodeURIComponent(waMessage)}`, '_blank');
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 5: POND SUMMARY & EXECUTIVE REPORT
+    // -------------------------------------------------------------------------
+    function renderUserSummaryView() {
+      return `
+        <div class="space-y-4">
+          <!-- Segmented Sub-Navigation: Pond Summary vs Executive Report -->
+          <div class="bg-white p-1.5 rounded-2xl border border-slate-200 grid grid-cols-2 gap-1.5 shadow-2xs">
+            <button onclick="switchSummarySubView('pond')"
+              class="py-2.5 rounded-xl text-xs font-extrabold transition ${
+                summarySubView === 'pond' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }">
+              <i class="fa-solid fa-water mr-1.5"></i>Pond Summary
+            </button>
+            <button onclick="switchSummarySubView('executive')"
+              class="py-2.5 rounded-xl text-xs font-extrabold transition ${
+                summarySubView === 'executive' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }">
+              <i class="fa-solid fa-chart-pie mr-1.5"></i>Executive Report
+            </button>
+          </div>
+
+          <div id="summary-subview-body">
+            ${summarySubView === 'pond' ? buildPondSummaryCardHTML() : buildExecutiveReportHTML()}
+          </div>
+        </div>
+      `;
+    }
+
+    function switchSummarySubView(mode) {
+      summarySubView = mode;
+      renderActiveView();
+    }
+
+    function buildPondSummaryCardHTML() {
+      const visiblePonds = getFilteredPonds();
+      const selectedPondId = document.getElementById('sum-select-pond')?.value || visiblePonds[0]?.id;
+      const basePond = getPondById(selectedPondId) || visiblePonds[0];
+
+      // Allow selecting Pond No. first, then Cycle
+      const uniquePondNumbers = [...new Set(appState.ponds.map(p => p.pondNo))];
+      const selectedPondNo = document.getElementById('sum-select-pond-no')?.value || basePond?.pondNo || uniquePondNumbers[0] || '';
+      const pondsMatchingNo = appState.ponds.filter(p => p.pondNo === selectedPondNo);
+      const selectedCycleId = document.getElementById('sum-select-cycle')?.value || basePond?.cycleId || pondsMatchingNo[0]?.cycleId || '';
+
+      const targetPond = pondsMatchingNo.find(p => p.cycleId === selectedCycleId) || pondsMatchingNo[0] || basePond;
+      const metrics = targetPond ? getPondCalculatedMetrics(targetPond) : null;
+      const cycle = targetPond ? getCycleById(targetPond.cycleId) : null;
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Pond Summary</h2>
+              <p class="text-xs text-slate-500">Select by Pond No. then Cycle</p>
+            </div>
+            ${cycle ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">${cycle.name}</span>` : ''}
+          </div>
+
+          <!-- Dual Selector: 1. Pond No. -> 2. Cycle -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-extrabold text-slate-600 mb-1">1. Select Pond No.</label>
+              <select id="sum-select-pond-no" onchange="refreshPondSummaryView()"
+                class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900">
+                ${uniquePondNumbers.length === 0 ? `<option value="">No Ponds</option>` : uniquePondNumbers.map(no => `
+                  <option value="${no}" ${no === selectedPondNo ? 'selected' : ''}>${no}</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-extrabold text-slate-600 mb-1">2. Select Cycle</label>
+              <select id="sum-select-cycle" onchange="refreshPondSummaryView()"
+                class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900">
+                ${appState.cycles.map(c => `
+                  <option value="${c.id}" ${targetPond?.cycleId === c.id ? 'selected' : ''}>${c.name}</option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
+
+          ${targetPond && metrics ? `
+            <!-- Key Pond KPIs -->
+            <div class="grid grid-cols-2 gap-3">
+              <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <div class="text-[10px] font-extrabold uppercase text-emerald-700">Pond Status</div>
+                <div class="text-base font-extrabold text-slate-900 mt-0.5">${targetPond.status} • ${targetPond.stage}</div>
+                <div class="text-[11px] text-slate-600 mt-0.5">Age: ${targetPond.ageDays}d • Avg: ${targetPond.avgWeightG}g</div>
+              </div>
+
+              <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200">
+                <div class="text-[10px] font-extrabold uppercase text-sky-700">Pond Density</div>
+                <div class="text-base font-extrabold text-slate-900 mt-0.5">${metrics.densityPerM2.toFixed(1)} <span class="text-xs font-semibold">prawn/m²</span></div>
+                <div class="text-[11px] text-slate-600 mt-0.5">Area: ${targetPond.sizeM2.toLocaleString()} m²</div>
+              </div>
+
+              <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200">
+                <div class="text-[10px] font-extrabold uppercase text-amber-800">Current Feeds Intake</div>
+                <div class="text-lg font-extrabold text-slate-900 mt-0.5">${metrics.totalFeedKg.toFixed(3)} <span class="text-xs font-semibold">kg</span></div>
+                <div class="text-[11px] text-slate-600 mt-0.5">Total Cumulative Feed</div>
+              </div>
+
+              <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200">
+                <div class="text-[10px] font-extrabold uppercase text-indigo-700">Survive Percentage</div>
+                <div class="text-lg font-extrabold text-slate-900 mt-0.5">${metrics.harvestSurvivalPct.toFixed(1)}%</div>
+                <div class="text-[11px] text-slate-600 mt-0.5">Harvest / Intake</div>
+              </div>
+            </div>
+
+            <!-- Estimate Udang QTY Balance (Intake - Harvest = Balance) -->
+            <div class="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-400">Stocking Intake Qty:</span>
+                <span class="font-extrabold text-white">${metrics.intakeQty.toLocaleString()} pcs</span>
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-400">Total Harvested Qty:</span>
+                <span class="font-extrabold text-cyan-300">- ${metrics.totalHarvestQty.toLocaleString()} pcs (${metrics.totalHarvestKg.toFixed(2)} kg)</span>
+              </div>
+              <div class="pt-2.5 border-t border-white/15 flex items-center justify-between">
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-amber-300">Estimate Udang QTY Balance</div>
+                  <div class="text-[10px] text-slate-400">Intake − Harvest = Balance</div>
+                </div>
+                <div class="text-xl font-extrabold text-amber-400">${metrics.balanceQty.toLocaleString()} pcs</div>
+              </div>
+            </div>
+
+            <!-- Share Summary to WhatsApp -->
+            <button onclick="sharePondSummaryToWhatsApp('${targetPond.id}')"
+              class="w-full py-3.5 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs shadow flex items-center justify-center gap-2">
+              <i class="fa-brands fa-whatsapp text-base"></i>
+              <span>SHARE Pond Summary to WhatsApp</span>
+            </button>
+          ` : `
+            <div class="p-6 text-center rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+              No pond record matches this Pond No. and Cycle combination.
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function refreshPondSummaryView() {
+      const body = document.getElementById('summary-subview-body');
+      if (body) body.innerHTML = buildPondSummaryCardHTML();
+    }
+
+    function sharePondSummaryToWhatsApp(pondId) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      const cycle = getCycleById(pond.cycleId);
+      const m = getPondCalculatedMetrics(pond);
+
+      const text =
+        `*UDANG GALAH POND SUMMARY*\n` +
+        `Cycle: ${cycle.name}\n` +
+        `Pond: *${pond.pondNo}* (${pond.stage} | ${pond.status})\n` +
+        `Pond Size & Density: ${pond.sizeM2} m² (${m.densityPerM2.toFixed(1)} prawn/m²)\n` +
+        `Age / Avg Weight: ${pond.ageDays} days / ${pond.avgWeightG} g\n` +
+        `Current Feeds Intake: *${m.totalFeedKg.toFixed(3)} kg*\n` +
+        `Stocking Intake: ${m.intakeQty.toLocaleString()} pcs\n` +
+        `Total Harvest: ${m.totalHarvestQty.toLocaleString()} pcs (${m.totalHarvestKg.toFixed(2)} kg)\n` +
+        `Est. Udang QTY Balance: *${m.balanceQty.toLocaleString()} pcs*\n` +
+        `Survive Percentage (Harvest/Intake): *${m.harvestSurvivalPct.toFixed(1)}%*`;
+
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    }
+
+    function buildExecutiveReportHTML() {
+      // Keep execFilterCycle valid if cycles were deleted
+      if (execFilterCycle !== 'ALL' && !appState.cycles.some(c => c.id === execFilterCycle)) {
+        execFilterCycle = 'ALL';
+      }
+
+      // Base ponds filtered by selected Cycle in Executive Report
+      const cycleScopedPonds = appState.ponds.filter(p =>
+        execFilterCycle === 'ALL' || p.cycleId === execFilterCycle
+      );
+
+      // Unique Pond Numbers available within the selected Cycle scope
+      const availablePondNos = [...new Set(cycleScopedPonds.map(p => p.pondNo))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+      );
+
+      if (execFilterPondNo !== 'ALL' && !availablePondNos.includes(execFilterPondNo)) {
+        execFilterPondNo = 'ALL';
+      }
+
+      // Apply Pond No. filter
+      const filteredPonds = cycleScopedPonds.filter(p =>
+        execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo
+      );
+
+      // Build enriched rows
+      let rows = filteredPonds.map(pond => ({
+        pond,
+        cycle: getCycleById(pond.cycleId),
+        metrics: getPondCalculatedMetrics(pond)
+      }));
+
+      // Apply selected sort order
+      rows.sort((a, b) => {
+        if (execSortBy === 'pond_az') {
+          return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
+        }
+        if (execSortBy === 'harvest_desc') {
+          return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
+        }
+        if (execSortBy === 'feeds_desc') {
+          return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
+        }
+        if (execSortBy === 'intake_desc') {
+          return b.metrics.intakeQty - a.metrics.intakeQty;
+        }
+        if (execSortBy === 'balance_desc') {
+          return b.metrics.balanceQty - a.metrics.balanceQty;
+        }
+        // Default: 'cycle_pond'
+        const cycCmp = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true, sensitivity: 'base' });
+        if (cycCmp !== 0) return cycCmp;
+        return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
+      });
+
+      const totals = rows.reduce((acc, r) => {
+        acc.intake += r.metrics.intakeQty;
+        acc.feeds += r.metrics.totalFeedKg;
+        acc.harvestKg += r.metrics.totalHarvestKg;
+        acc.harvestQty += r.metrics.totalHarvestQty;
+        acc.balance += r.metrics.balanceQty;
+        return acc;
+      }, { intake: 0, feeds: 0, harvestKg: 0, harvestQty: 0, balance: 0 });
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Executive Report</h2>
+              <p class="text-xs text-slate-500">Filter/Sort by Cycle & Pond No. • Tap any row for Harvest Details</p>
+            </div>
+            <button onclick="shareExecutiveReportToWhatsApp()"
+              class="px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-2xs shrink-0">
+              <i class="fa-brands fa-whatsapp text-sm"></i><span>Share</span>
+            </button>
+          </div>
+
+          <!-- Cycle, Pond No. & Sort Controls -->
+          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">1. Select Cycle</label>
+              <select onchange="onExecFilterCycleChange(this.value)"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+                <option value="ALL" ${execFilterCycle === 'ALL' ? 'selected' : ''}>All Cycles (${appState.cycles.length})</option>
+                ${appState.cycles.map(c => `
+                  <option value="${c.id}" ${execFilterCycle === c.id ? 'selected' : ''}>${c.name}</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">2. Select Pond No.</label>
+              <select onchange="onExecFilterPondChange(this.value)"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+                <option value="ALL" ${execFilterPondNo === 'ALL' ? 'selected' : ''}>All Ponds (${availablePondNos.length})</option>
+                ${availablePondNos.map(no => `
+                  <option value="${no}" ${execFilterPondNo === no ? 'selected' : ''}>${no}</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">3. Sort By</label>
+              <select onchange="onExecSortChange(this.value)"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+                <option value="cycle_pond" ${execSortBy === 'cycle_pond' ? 'selected' : ''}>Cycle & Pond No.</option>
+                <option value="pond_az" ${execSortBy === 'pond_az' ? 'selected' : ''}>Pond No. (A–Z)</option>
+                <option value="harvest_desc" ${execSortBy === 'harvest_desc' ? 'selected' : ''}>Highest Harvest</option>
+                <option value="feeds_desc" ${execSortBy === 'feeds_desc' ? 'selected' : ''}>Highest Feeds</option>
+                <option value="intake_desc" ${execSortBy === 'intake_desc' ? 'selected' : ''}>Highest Intake</option>
+                <option value="balance_desc" ${execSortBy === 'balance_desc' ? 'selected' : ''}>Highest Balance</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Top Totals Strip -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+              <div class="text-[10px] font-bold uppercase text-slate-500">Total Intake</div>
+              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${totals.intake.toLocaleString()}</div>
+            </div>
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+              <div class="text-[10px] font-bold uppercase text-amber-800">Total Feeds</div>
+              <div class="text-sm font-extrabold text-amber-900 mt-0.5">${totals.feeds.toFixed(3)} kg</div>
+            </div>
+            <div class="p-3 rounded-2xl bg-cyan-50 border border-cyan-200">
+              <div class="text-[10px] font-bold uppercase text-cyan-800">Total Harvest</div>
+              <div class="text-sm font-extrabold text-cyan-900 mt-0.5">${totals.harvestKg.toFixed(2)} kg</div>
+            </div>
+            <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <div class="text-[10px] font-bold uppercase text-emerald-800">Est. Balance</div>
+              <div class="text-sm font-extrabold text-emerald-900 mt-0.5">${totals.balance.toLocaleString()}</div>
+            </div>
+          </div>
+
+          <!-- Interactive Executive Table -->
+          <div class="overflow-x-auto rounded-2xl border border-slate-200">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-900 text-white text-[10px] uppercase">
+                  <th class="p-2.5">Cycle</th>
+                  <th class="p-2.5">Pond No.</th>
+                  <th class="p-2.5 text-right">Intake</th>
+                  <th class="p-2.5 text-right">Feeds (kg)</th>
+                  <th class="p-2.5 text-right">Harvest</th>
+                  <th class="p-2.5 text-right">Balance</th>
+                  <th class="p-2 text-center w-7"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${rows.length === 0 ? `
+                  <tr><td colspan="7" class="p-6 text-center text-slate-400">No ponds match selected Cycle & Pond filter.</td></tr>
+                ` : rows.map(({ pond, cycle, metrics }) => `
+                  <tr onclick="openPondHarvestDetailsModal('${pond.id}')"
+                    class="cursor-pointer hover:bg-cyan-50/70 active:bg-cyan-100/70 transition group"
+                    title="Tap to view ${pond.pondNo} Harvest Details">
+                    <td class="p-2.5">
+                      <div class="font-bold text-slate-900">${cycle.name}</div>
+                      <div class="text-[10px] text-slate-500">${cycle.status}</div>
+                    </td>
+                    <td class="p-2.5">
+                      <div class="font-extrabold text-emerald-800 group-hover:text-cyan-800 underline decoration-dotted underline-offset-2">${pond.pondNo}</div>
+                      <div class="text-[10px] text-slate-500">${pond.stage} • ${pond.ageDays}d</div>
+                    </td>
+                    <td class="p-2.5 text-right font-semibold">${metrics.intakeQty.toLocaleString()}</td>
+                    <td class="p-2.5 text-right font-bold text-amber-700">${metrics.totalFeedKg.toFixed(3)}</td>
+                    <td class="p-2.5 text-right">
+                      <div class="font-bold text-cyan-700">${metrics.totalHarvestKg.toFixed(2)} kg</div>
+                      <div class="text-[10px] text-slate-500">${metrics.totalHarvestQty.toLocaleString()} pcs</div>
+                    </td>
+                    <td class="p-2.5 text-right font-extrabold text-slate-900">${metrics.balanceQty.toLocaleString()}</td>
+                    <td class="p-2 text-center text-slate-400 group-hover:text-cyan-700">
+                      <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="text-[11px] text-slate-400 text-center">
+            <i class="fa-solid fa-hand-pointer mr-1 text-cyan-600"></i>Tap any pond row above to inspect detailed Harvest records
+          </div>
+        </div>
+      `;
+    }
+
+    function onExecFilterCycleChange(cycleId) {
+      execFilterCycle = cycleId;
+      execFilterPondNo = 'ALL';
+      const body = document.getElementById('summary-subview-body');
+      if (body) body.innerHTML = buildExecutiveReportHTML();
+    }
+
+    function onExecFilterPondChange(pondNo) {
+      execFilterPondNo = pondNo;
+      const body = document.getElementById('summary-subview-body');
+      if (body) body.innerHTML = buildExecutiveReportHTML();
+    }
+
+    function onExecSortChange(sortBy) {
+      execSortBy = sortBy;
+      const body = document.getElementById('summary-subview-body');
+      if (body) body.innerHTML = buildExecutiveReportHTML();
+    }
+
+    function openPondHarvestDetailsModal(pondId) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+
+      const cycle = getCycleById(pond.cycleId);
+      const metrics = getPondCalculatedMetrics(pond);
+      const harvestLogs = appState.logs
+        .filter(l => l.type === 'harvest' && l.pondId === pond.id)
+        .sort((a, b) => new Date(b.date) - new Date(a.date));
+
+      const modal = document.getElementById('harvest-details-modal');
+      const content = document.getElementById('harvest-details-modal-content');
+      if (!modal || !content) return;
+
+      content.innerHTML = `
+        <!-- Sticky Modal Header -->
+        <div class="flex items-center justify-between sticky top-0 bg-white pb-3 border-b border-slate-100 z-10">
+          <div class="flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-2xl bg-cyan-100 text-cyan-700 flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-basket-shopping text-lg"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-extrabold text-slate-900">${pond.pondNo} — Harvest Details</h3>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">${cycle.name}</span>
+              </div>
+              <p class="text-[11px] text-slate-500">${pond.stage} • Age: ${pond.ageDays} Days • Size: ${pond.sizeM2} m²</p>
+            </div>
+          </div>
+          <button onclick="closeModal('harvest-details-modal')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <!-- Summary Metrics Grid -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="text-[10px] font-bold uppercase text-slate-500">Intake Qty</div>
+            <div class="text-sm font-extrabold text-slate-900 mt-0.5">${metrics.intakeQty.toLocaleString()} pcs</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-cyan-50 border border-cyan-200">
+            <div class="text-[10px] font-bold uppercase text-cyan-800">Total Harvest</div>
+            <div class="text-sm font-extrabold text-cyan-900 mt-0.5">${metrics.totalHarvestKg.toFixed(2)} kg</div>
+            <div class="text-[10px] font-semibold text-cyan-700">${metrics.totalHarvestQty.toLocaleString()} pcs</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200">
+            <div class="text-[10px] font-bold uppercase text-indigo-800">Survive %</div>
+            <div class="text-sm font-extrabold text-indigo-900 mt-0.5">${metrics.harvestSurvivalPct.toFixed(1)}%</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+            <div class="text-[10px] font-bold uppercase text-emerald-800">Est. Balance</div>
+            <div class="text-sm font-extrabold text-emerald-900 mt-0.5">${metrics.balanceQty.toLocaleString()} pcs</div>
+          </div>
+        </div>
+
+        <!-- Chronological Harvest Records -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+              Harvest Weighing History (${harvestLogs.length})
+            </h4>
+            <span class="text-[11px] text-slate-500 font-semibold">Rate: 1 kg = 20 pcs</span>
+          </div>
+
+          ${harvestLogs.length === 0 ? `
+            <div class="p-8 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-1.5">
+              <div class="w-10 h-10 rounded-full bg-slate-200/80 text-slate-500 flex items-center justify-center mx-auto">
+                <i class="fa-solid fa-box-open"></i>
+              </div>
+              <div class="text-xs font-extrabold text-slate-700">No Harvest Records Yet</div>
+              <p class="text-[11px] text-slate-500">Harvest entries submitted for ${pond.pondNo} (${cycle.name}) will appear here with full bakul breakdowns.</p>
+            </div>
+          ` : harvestLogs.map((log, idx) => {
+            const bakulArr = Array.isArray(log.bakuls) ? log.bakuls : [];
+            const emptyTare = Number(log.emptyBakulKg) || 0;
+            const totalGross = bakulArr.reduce((s, w) => s + (Number(w) || 0), 0);
+            const totalTare = bakulArr.length * emptyTare;
+
+            return `
+              <div class="p-3.5 rounded-2xl bg-cyan-50/40 border border-cyan-200 space-y-2.5">
+                <div class="flex items-center justify-between border-b border-cyan-100 pb-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full bg-cyan-700 text-white text-[10px] font-extrabold">
+                      Harvest #${harvestLogs.length - idx}
+                    </span>
+                    <span class="text-xs font-extrabold text-slate-900">${log.date}</span>
+                  </div>
+                  <span class="text-[10px] font-mono text-slate-400">${log.id}</span>
+                </div>
+
+                <!-- Per-Bakul Gross Weights Breakdown -->
+                <div class="space-y-1">
+                  <div class="text-[10px] font-extrabold uppercase text-slate-500">
+                    Bakul Breakdown (${bakulArr.length} Bakul • Empty Tare: ${emptyTare.toFixed(2)} kg each)
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${bakulArr.map((g, bIdx) => {
+                      const netB = Math.max(0, Number(g) - emptyTare);
+                      return `
+                        <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800">
+                          #${bIdx + 1}: <span class="text-slate-500">${Number(g).toFixed(2)}kg</span> → <b class="text-cyan-800">${netB.toFixed(2)}kg</b>
+                        </span>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <!-- Harvest Record Totals -->
+                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-cyan-100 text-center bg-white/80 rounded-xl p-2">
+                  <div>
+                    <div class="text-[10px] font-bold text-slate-500">Gross / Tare</div>
+                    <div class="text-xs font-extrabold text-slate-800">${totalGross.toFixed(2)} / ${totalTare.toFixed(2)} kg</div>
+                  </div>
+                  <div class="border-x border-slate-200">
+                    <div class="text-[10px] font-bold text-cyan-700">Net Weight</div>
+                    <div class="text-xs font-extrabold text-cyan-900">${Number(log.totalNetKg).toFixed(2)} kg</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] font-bold text-amber-700">Est. Qty</div>
+                    <div class="text-xs font-extrabold text-amber-900">${Number(log.estimatedQty).toLocaleString()} pcs</div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Bottom Action Buttons -->
+        <div class="flex gap-2 pt-2 border-t border-slate-100">
+          <button onclick="sharePondHarvestDetailsToWhatsApp('${pond.id}')"
+            class="flex-1 py-3 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs shadow flex items-center justify-center gap-2">
+            <i class="fa-brands fa-whatsapp text-base"></i>
+            <span>Share Harvest Details</span>
+          </button>
+          <button onclick="closeModal('harvest-details-modal')"
+            class="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs">
+            Close
+          </button>
+        </div>
+      `;
+
+      modal.classList.remove('hidden');
+    }
+
+    function sharePondHarvestDetailsToWhatsApp(pondId) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      const cycle = getCycleById(pond.cycleId);
+      const m = getPondCalculatedMetrics(pond);
+      const harvestLogs = appState.logs
+        .filter(l => l.type === 'harvest' && l.pondId === pond.id)
+        .sort((a, b) => new Date(a.date) - new Date(b.date));
+
+      let msg =
+        `*UDANG GALAH HARVEST DETAILS*\n` +
+        `Cycle: ${cycle.name}\n` +
+        `Pond: *${pond.pondNo}* (${pond.stage} • ${pond.ageDays}d)\n` +
+        `Intake Qty: ${m.intakeQty.toLocaleString()} pcs\n` +
+        `Total Harvest: *${m.totalHarvestKg.toFixed(2)} kg* (${m.totalHarvestQty.toLocaleString()} pcs)\n` +
+        `Survive %: *${m.harvestSurvivalPct.toFixed(1)}%*\n` +
+        `Est. Balance: *${m.balanceQty.toLocaleString()} pcs*\n\n`;
+
+      if (harvestLogs.length === 0) {
+        msg += `_No harvest batches recorded yet._`;
+      } else {
+        msg += `*Harvest Batches (${harvestLogs.length}):*\n`;
+        harvestLogs.forEach((h, i) => {
+          const bakulList = (h.bakuls || []).map(b => `${Number(b).toFixed(2)}kg`).join(', ');
+          msg += `${i + 1}. [${h.date}] Net: *${Number(h.totalNetKg).toFixed(2)} kg* (${Number(h.estimatedQty).toLocaleString()} pcs) | Bakuls (${h.bakuls?.length || 0}, Tare ${Number(h.emptyBakulKg).toFixed(2)}kg): ${bakulList}\n`;
+        });
+      }
+
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+
+    function shareExecutiveReportToWhatsApp() {
+      const cycleScopedPonds = appState.ponds.filter(p =>
+        execFilterCycle === 'ALL' || p.cycleId === execFilterCycle
+      );
+      const filteredPonds = cycleScopedPonds.filter(p =>
+        execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo
+      );
+
+      let rows = filteredPonds.map(p => ({
+        pond: p,
+        cycle: getCycleById(p.cycleId),
+        metrics: getPondCalculatedMetrics(p)
+      }));
+
+      rows.sort((a, b) => {
+        if (execSortBy === 'pond_az') return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
+        if (execSortBy === 'harvest_desc') return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
+        if (execSortBy === 'feeds_desc') return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
+        if (execSortBy === 'intake_desc') return b.metrics.intakeQty - a.metrics.intakeQty;
+        if (execSortBy === 'balance_desc') return b.metrics.balanceQty - a.metrics.balanceQty;
+        const cycCmp = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true, sensitivity: 'base' });
+        if (cycCmp !== 0) return cycCmp;
+        return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
+      });
+
+      const cycleTitle = execFilterCycle === 'ALL' ? 'All Cycles' : getCycleById(execFilterCycle).name;
+      const pondTitle = execFilterPondNo === 'ALL' ? 'All Ponds' : execFilterPondNo;
+
+      let msg = `*EXECUTIVE REPORT — UDANG GALAH FARM*\nDate: ${todayDateISO()}\nFilter: ${cycleTitle} • ${pondTitle}\n\n`;
+      rows.forEach(({ pond, cycle, metrics }) => {
+        msg += `• *${pond.pondNo}* (${cycle.name})\n  Intake: ${metrics.intakeQty.toLocaleString()} | Feeds: ${metrics.totalFeedKg.toFixed(3)}kg | Harvest: ${metrics.totalHarvestKg.toFixed(2)}kg (${metrics.totalHarvestQty.toLocaleString()} pcs) | Balance: ${metrics.balanceQty.toLocaleString()}\n`;
+      });
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+
+    // -------------------------------------------------------------------------
+    // USER TAB 6: MY LOGS (VIEW, AMEND & DELETE WITH PASSWORD PROTECTION)
+    // -------------------------------------------------------------------------
+    function renderUserLogsView() {
+      const filteredLogs = appState.logs.filter(l => {
+        const typeOk = logFilterType === 'all' || l.type === logFilterType;
+        const cycleOk = activeCycleFilter === 'ALL' || !l.cycleId || l.cycleId === activeCycleFilter;
+        return typeOk && cycleOk;
+      });
+
+      const filterPills = [
+        { id: 'all', label: 'All' },
+        { id: 'sampling', label: 'Sampling' },
+        { id: 'feeding', label: 'Feeding' },
+        { id: 'harvest', label: 'Harvest' },
+        { id: 'sales', label: 'Sales' }
+      ];
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">My Logs</h2>
+              <p class="text-[11px] text-slate-500">View previous reports • Amend or delete protected by password</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-extrabold">${filteredLogs.length} Records</span>
+          </div>
+
+          <!-- Filter Pills -->
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            ${filterPills.map(p => `
+              <button onclick="setLogTypeFilter('${p.id}')"
+                class="shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
+                  logFilterType === p.id
+                    ? 'bg-emerald-700 text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }">
+                ${p.label}
+              </button>
+            `).join('')}
+          </div>
+
+          <!-- Logs List -->
+          <div class="space-y-2.5">
+            ${filteredLogs.length === 0 ? `
+              <div class="p-8 text-center text-xs text-slate-400">No log entries found for this filter.</div>
+            ` : filteredLogs.map(log => buildLogItemCardHTML(log)).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function setLogTypeFilter(type) {
+      logFilterType = type;
+      renderActiveView();
+    }
+
+    function buildLogItemCardHTML(log) {
+      const pond = log.pondId ? getPondById(log.pondId) : null;
+      const cycle = log.cycleId ? getCycleById(log.cycleId) : (pond ? getCycleById(pond.cycleId) : null);
+
+      const meta = {
+        sampling: { badge: 'bg-emerald-100 text-emerald-800', icon: 'fa-scale-balanced', title: 'Weight Sampling' },
+        feeding: { badge: 'bg-amber-100 text-amber-800', icon: 'fa-wheat-awn', title: 'Daily Feeding' },
+        harvest: { badge: 'bg-cyan-100 text-cyan-800', icon: 'fa-basket-shopping', title: 'Harvest' },
+        sales: { badge: 'bg-indigo-100 text-indigo-800', icon: 'fa-truck-fast', title: 'Sales Dispatch' }
+      }[log.type] || { badge: 'bg-slate-100 text-slate-800', icon: 'fa-file', title: 'Record' };
+
+      let bodyHtml = '';
+      if (log.type === 'sampling') {
+        bodyHtml = `Net Weight: <b>${Number(log.netWeightKg).toFixed(2)} kg</b> (${log.sampledQty} pcs) • Avg Weight: <b class="text-emerald-700">${Number(log.avgWeightG).toFixed(2)} g</b>`;
+      } else if (log.type === 'feeding') {
+        bodyHtml = `${log.feedCode}: <b class="text-amber-700">${Number(log.totalFedKg).toFixed(3)} kg</b> (AM: ${Number(log.morningKg).toFixed(3)} | Noon: ${Number(log.noonKg).toFixed(3)} | PM: ${Number(log.eveningKg).toFixed(3)}) • <span class="text-emerald-700 font-semibold">${log.status || 'Done'}</span>`;
+      } else if (log.type === 'harvest') {
+        bodyHtml = `Total Net: <b class="text-cyan-700">${Number(log.totalNetKg).toFixed(2)} kg</b> • Est Qty: <b>${Number(log.estimatedQty).toLocaleString()} pcs</b> (${log.bakuls?.length || 1} bakuls)`;
+      } else if (log.type === 'sales') {
+        bodyHtml = `Lorry: <b>${log.lorryNo}</b> • Total Net: <b class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</b> (${log.bakuls?.length || 1} bakuls)`;
+      }
+
+      return `
+        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${meta.badge}">
+                <i class="fa-solid ${meta.icon} mr-1"></i>${meta.title}
+              </span>
+              <span class="text-xs font-extrabold text-slate-900">${pond ? pond.pondNo : 'Dispatch'}${cycle ? ` • ${cycle.name}` : ''}</span>
+            </div>
+            <span class="text-[11px] font-bold text-slate-500 shrink-0">${log.date}</span>
+          </div>
+
+          <div class="text-xs text-slate-700 leading-relaxed">${bodyHtml}</div>
+
+          <div class="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-200/80">
+            <button onclick="promptLogAuthorization('edit', '${log.id}')"
+              class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+              <i class="fa-solid fa-pen mr-1 text-emerald-600"></i>Amend
+            </button>
+            <button onclick="promptLogAuthorization('delete', '${log.id}')"
+              class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+              <i class="fa-solid fa-trash mr-1"></i>Delete
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function promptLogAuthorization(action, logId) {
+      pendingLogAuth = { action, logId };
+      document.getElementById('log-auth-subtitle').textContent =
+        action === 'delete'
+          ? 'Enter password to delete this log record'
+          : 'Enter password to amend this log record';
+      const input = document.getElementById('log-auth-password');
+      input.value = '';
+      document.getElementById('log-auth-modal').classList.remove('hidden');
+      setTimeout(() => input.focus(), 80);
+    }
+
+    async function verifyLogAuthorization() {
+      const entered = document.getElementById('log-auth-password').value;
+      const validPass = appState.meta.adminPassword || '1234';
+      if (entered !== validPass) {
+        showToast('Invalid password', 'error');
+        return;
+      }
+
+      closeModal('log-auth-modal');
+      if (!pendingLogAuth) return;
+
+      const { action, logId } = pendingLogAuth;
+      if (action === 'delete') {
+        appState.logs = appState.logs.filter(l => l.id !== logId);
+        showToast('Log record deleted & synced', 'success');
+        renderActiveView();
+        await pushToDropbox(false);
+      } else if (action === 'edit') {
+        openAmendLogModal(logId);
+      }
+    }
+
+    function openAmendLogModal(logId) {
+      const log = appState.logs.find(l => l.id === logId);
+      if (!log) return;
+      editingLogId = logId;
+
+      let fieldsHtml = `
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1">Date</label>
+          <input type="date" id="amend-date" value="${log.date}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+        </div>
+      `;
+
+      if (log.type === 'sampling') {
+        fieldsHtml += `
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Empty (kg)</label>
+              <input type="number" step="0.01" id="amend-samp-empty" value="${log.emptyBakulKg}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Gross (kg)</label>
+              <input type="number" step="0.01" id="amend-samp-gross" value="${log.grossWeightKg}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Udang Qty</label>
+              <input type="number" step="1" id="amend-samp-qty" value="${log.sampledQty}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+          </div>
+        `;
+      } else if (log.type === 'feeding') {
+        fieldsHtml += `
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-am" value="${Number(log.morningKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-noon" value="${Number(log.noonKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-pm" value="${Number(log.eveningKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+          </div>
+        `;
+      } else if (log.type === 'harvest' || log.type === 'sales') {
+        fieldsHtml += `
+          ${log.type === 'sales' ? `
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Lorry Number</label>
+              <input type="text" id="amend-lorry" value="${log.lorryNo || ''}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold uppercase" />
+            </div>
+          ` : ''}
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Empty Bakul Weight (kg)</label>
+            <input type="number" step="0.01" id="amend-empty-kg" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Bakul Gross Weights (comma separated kg)</label>
+            <input type="text" id="amend-bakuls" value="${(log.bakuls || []).join(', ')}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+          </div>
+        `;
+      }
+
+      document.getElementById('edit-log-fields').innerHTML = fieldsHtml;
+      document.getElementById('edit-log-modal').classList.remove('hidden');
+    }
+
+    async function saveAmendedLog(e) {
+      e.preventDefault();
+      const log = appState.logs.find(l => l.id === editingLogId);
+      if (!log) return;
+
+      log.date = document.getElementById('amend-date').value;
+
+      if (log.type === 'sampling') {
+        log.emptyBakulKg = parseFloat(document.getElementById('amend-samp-empty').value) || 0;
+        log.grossWeightKg = parseFloat(document.getElementById('amend-samp-gross').value) || 0;
+        log.sampledQty = parseInt(document.getElementById('amend-samp-qty').value, 10) || 1;
+        log.netWeightKg = Number(Math.max(0, log.grossWeightKg - log.emptyBakulKg).toFixed(2));
+        log.avgWeightG = Number(((log.netWeightKg * 1000) / log.sampledQty).toFixed(2));
+      } else if (log.type === 'feeding') {
+        log.morningKg = Number((parseFloat(document.getElementById('amend-feed-am').value) || 0).toFixed(3));
+        log.noonKg = Number((parseFloat(document.getElementById('amend-feed-noon').value) || 0).toFixed(3));
+        log.eveningKg = Number((parseFloat(document.getElementById('amend-feed-pm').value) || 0).toFixed(3));
+        log.totalFedKg = Number((log.morningKg + log.noonKg + log.eveningKg).toFixed(3));
+      } else if (log.type === 'harvest' || log.type === 'sales') {
+        if (log.type === 'sales') {
+          log.lorryNo = document.getElementById('amend-lorry').value.trim().toUpperCase();
+        }
+        log.emptyBakulKg = parseFloat(document.getElementById('amend-empty-kg').value) || 0;
+        const parsedBakuls = document.getElementById('amend-bakuls').value
+          .split(',')
+          .map(s => parseFloat(s.trim()) || 0)
+          .filter(v => v > 0);
+        log.bakuls = parsedBakuls;
+        log.totalNetKg = Number(parsedBakuls.reduce((sum, g) => sum + Math.max(0, g - log.emptyBakulKg), 0).toFixed(2));
+        if (log.type === 'harvest') {
+          log.estimatedQty = Math.round(log.totalNetKg * 20);
+        }
+      }
+
+      closeModal('edit-log-modal');
+      showToast('Log record amended & synced!', 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    // =========================================================================
+    // 8. ADMIN MODE VIEWS (CYCLES, PONDS, FEED RULES, PRINT/PDF REPORT)
+    // =========================================================================
+
+    // -------------------------------------------------------------------------
+    // ADMIN TAB 1: MANAGE CYCLES (ADD, EDIT & DELETE)
+    // -------------------------------------------------------------------------
+    function renderAdminCyclesView() {
+      return `
+        <div class="space-y-4">
+          <!-- Add New Cycle Card -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-extrabold text-slate-900">
+                <i class="fa-solid fa-arrows-spin text-amber-600 mr-1.5"></i>Manage Cycles
+              </h2>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">${appState.cycles.length} Cycles</span>
+            </div>
+
+            <form onsubmit="handleAdminAddCycle(event)" class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+              <div class="text-xs font-extrabold text-amber-950">Add New Cycle</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input type="text" id="new-cycle-name" placeholder="Cycle Name (e.g. Cycle 3 / 2026)" required
+                  class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                <input type="date" id="new-cycle-date" value="${todayDateISO()}" required
+                  class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                <select id="new-cycle-status" class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                  <option value="Active">Active</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </div>
+              <div class="flex gap-2">
+                <input type="text" id="new-cycle-notes" placeholder="Optional batch notes..."
+                  class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shrink-0 shadow-xs">
+                  + Add Cycle
+                </button>
+              </div>
+            </form>
+
+            <!-- Existing Cycles List with Inline Edit & Delete -->
+            <div class="space-y-2.5">
+              ${appState.cycles.length === 0 ? `
+                <div class="p-6 text-center text-xs text-slate-400">No cycles created yet.</div>
+              ` : appState.cycles.map(c => {
+                const isEditing = editingCycleId === c.id;
+                const isDeleting = confirmDeleteCycleId === c.id;
+                const pondCount = appState.ponds.filter(p => p.cycleId === c.id).length;
+
+                if (isEditing) {
+                  return `
+                    <div class="p-3.5 rounded-2xl border-2 border-amber-500 bg-amber-50/50 space-y-2.5">
+                      <div class="text-xs font-extrabold text-amber-950">Edit Cycle Details</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input type="text" id="edit-cyc-name-${c.id}" value="${c.name}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                        <input type="date" id="edit-cyc-date-${c.id}" value="${c.startDate}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                        <select id="edit-cyc-status-${c.id}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                          <option value="Active" ${c.status === 'Active' ? 'selected' : ''}>Active</option>
+                          <option value="Completed" ${c.status === 'Completed' ? 'selected' : ''}>Completed</option>
+                        </select>
+                      </div>
+                      <input type="text" id="edit-cyc-notes-${c.id}" value="${c.notes || ''}" placeholder="Notes..." class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs" />
+                      <div class="flex justify-end gap-2">
+                        <button type="button" onclick="cancelEditCycle()" class="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">Cancel</button>
+                        <button type="button" onclick="saveEditedCycle('${c.id}')" class="px-4 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shadow-2xs">Save Changes</button>
+                      </div>
+                    </div>
+                  `;
+                }
+
+                return `
+                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="text-xs font-extrabold text-slate-900">${c.name}</span>
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            c.status === 'Completed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'
+                          }">${c.status}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                          Start: ${c.startDate} • ${pondCount} Pond(s)${c.notes ? ` • ${c.notes}` : ''}
+                        </div>
+                      </div>
+
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="beginEditCycle('${c.id}')"
+                          class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                          <i class="fa-solid fa-pen text-amber-600 mr-1"></i>Edit
+                        </button>
+                        <button type="button" onclick="promptDeleteCycle('${c.id}')"
+                          class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+                          <i class="fa-solid fa-trash mr-1"></i>Delete
+                        </button>
+                      </div>
+                    </div>
+
+                    ${isDeleting ? `
+                      <div class="p-2.5 rounded-xl bg-rose-100 border border-rose-300 flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold text-rose-950">Delete "${c.name}"?</span>
+                        <div class="flex gap-1.5">
+                          <button type="button" onclick="cancelDeleteCycle()" class="px-2.5 py-1 rounded-lg bg-white text-slate-700 text-[11px] font-bold">Cancel</button>
+                          <button type="button" onclick="confirmDeleteCycle('${c.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">Confirm</button>
+                        </div>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Admin Password Update Card -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+              <i class="fa-solid fa-key text-amber-600 mr-1.5"></i>Admin & Supervisor Password
+            </h3>
+            <form onsubmit="handleAdminPasswordUpdate(event)" class="flex gap-2">
+              <input type="password" id="admin-new-pass-field" placeholder="Enter new password" required
+                class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">
+                Update Password
+              </button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    async function handleAdminAddCycle(e) {
+      e.preventDefault();
+      const name = document.getElementById('new-cycle-name').value.trim();
+      const startDate = document.getElementById('new-cycle-date').value;
+      const status = document.getElementById('new-cycle-status').value;
+      const notes = document.getElementById('new-cycle-notes').value.trim();
+
+      appState.cycles.push({
+        id: 'CYC-' + Date.now(),
+        name,
+        startDate,
+        status,
+        notes
+      });
+
+      showToast(`Cycle "${name}" added & synced!`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    function beginEditCycle(cycleId) {
+      editingCycleId = cycleId;
+      confirmDeleteCycleId = null;
+      renderActiveView();
+    }
+
+    function cancelEditCycle() {
+      editingCycleId = null;
+      renderActiveView();
+    }
+
+    async function saveEditedCycle(cycleId) {
+      const cycle = appState.cycles.find(c => c.id === cycleId);
+      if (!cycle) return;
+
+      const name = document.getElementById(`edit-cyc-name-${cycleId}`)?.value.trim();
+      const startDate = document.getElementById(`edit-cyc-date-${cycleId}`)?.value;
+      const status = document.getElementById(`edit-cyc-status-${cycleId}`)?.value;
+      const notes = document.getElementById(`edit-cyc-notes-${cycleId}`)?.value.trim();
+
+      if (!name) {
+        showToast('Cycle name is required', 'error');
+        return;
+      }
+
+      cycle.name = name;
+      cycle.startDate = startDate || cycle.startDate;
+      cycle.status = status || 'Active';
+      cycle.notes = notes || '';
+      editingCycleId = null;
+
+      showToast(`Cycle "${cycle.name}" updated & synced!`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    function promptDeleteCycle(cycleId) {
+      confirmDeleteCycleId = cycleId;
+      editingCycleId = null;
+      renderActiveView();
+    }
+
+    function cancelDeleteCycle() {
+      confirmDeleteCycleId = null;
+      renderActiveView();
+    }
+
+    async function confirmDeleteCycle(cycleId) {
+      const target = getCycleById(cycleId);
+      appState.cycles = appState.cycles.filter(c => c.id !== cycleId);
+      if (activeCycleFilter === cycleId) {
+        activeCycleFilter = 'ALL';
+      }
+      confirmDeleteCycleId = null;
+      showToast(`Cycle "${target.name}" deleted & synced`, 'info');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function handleAdminPasswordUpdate(e) {
+      e.preventDefault();
+      const newPass = document.getElementById('admin-new-pass-field').value.trim();
+      if (!newPass) return;
+      appState.meta.adminPassword = newPass;
+      document.getElementById('admin-new-pass-field').value = '';
+      showToast('Admin & Supervisor password updated!', 'success');
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // ADMIN TAB 2: MANAGE PONDS (STAGE, SIZE M2, DENSITY, AGE, AVG WEIGHT)
+    // -------------------------------------------------------------------------
+    function renderAdminPondsView() {
+      const visiblePonds = getFilteredPonds();
+
+      return `
+        <div class="space-y-4">
+          <!-- Add New Pond Form -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">
+              <i class="fa-solid fa-plus-circle text-emerald-600 mr-1.5"></i>Add New Pond
+            </h2>
+
+            <form onsubmit="handleAdminAddPond(event)" class="space-y-2.5">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Number</label>
+                  <input type="text" id="adm-new-pond-no" placeholder="e.g. Pond A3" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Type / Stage</label>
+                  <select id="adm-new-pond-stage" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                    <option value="Nursery">Nursery (PL)</option>
+                    <option value="Grow">Grow Pond</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Assign Cycle</label>
+                  <select id="adm-new-pond-cycle" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                    ${appState.cycles.map(c => `<option value="${c.id}" ${activeCycleFilter === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Prawn Age (Days)</label>
+                  <input type="number" min="1" id="adm-new-pond-age" value="1" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Size (m²)</label>
+                  <input type="number" min="1" id="adm-new-pond-size" value="500" oninput="recalcAdminNewPondDensity()" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Intake Qty (pcs)</label>
+                  <input type="number" min="1" id="adm-new-pond-intake" value="50000" oninput="recalcAdminNewPondDensity()" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Density (prawn/m²)</label>
+                  <input type="number" step="0.01" min="0.01" id="adm-new-pond-density" value="100.00" readonly
+                    class="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-emerald-950" />
+                </div>
+              </div>
+
+              <button type="submit" ${appState.cycles.length === 0 ? 'disabled' : ''}
+                class="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow">
+                Save Pond & Sync Dropbox
+              </button>
+            </form>
+          </div>
+
+          <!-- Existing Ponds List (Inline Editable) -->
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 px-1">Edit Ponds (${visiblePonds.length})</h3>
+            ${visiblePonds.map(p => `
+              <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-extrabold text-slate-900">${p.pondNo}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      p.stage === 'Nursery' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                    }">${p.stage}</span>
+                  </div>
+                  <button onclick="adminDeletePond('${p.id}')" class="text-xs text-rose-600 font-bold hover:underline">
+                    Delete Pond
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Cycle</label>
+                    <select onchange="adminUpdatePondProp('${p.id}', 'cycleId', this.value)"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                      ${appState.cycles.map(c => `<option value="${c.id}" ${p.cycleId === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Stage</label>
+                    <select onchange="adminUpdatePondProp('${p.id}', 'stage', this.value)"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                      <option value="Nursery" ${p.stage === 'Nursery' ? 'selected' : ''}>Nursery</option>
+                      <option value="Grow" ${p.stage === 'Grow' ? 'selected' : ''}>Grow</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Prawn Age (Days)</label>
+                    <input type="number" min="1" value="${p.ageDays}" onchange="adminUpdatePondProp('${p.id}', 'ageDays', Number(this.value))"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Pond Size (m²)</label>
+                    <input type="number" min="1" value="${p.sizeM2}" onchange="adminUpdatePondDimensions('${p.id}', 'sizeM2', Number(this.value))"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Intake Qty (pcs)</label>
+                    <input type="number" min="1" value="${p.intakeQty}" onchange="adminUpdatePondDimensions('${p.id}', 'intakeQty', Number(this.value))"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500">Density (prawn/m²)</label>
+                    <input type="number" step="0.01" min="0.01" value="${Number(p.densityPerM2).toFixed(2)}" readonly
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs font-extrabold text-emerald-900" />
+                  </div>
+                  <div class="col-span-2 sm:col-span-3">
+                    <label class="block text-[10px] font-bold text-slate-500">Avg Weight (g)</label>
+                    <input type="number" step="0.01" min="0.01" value="${p.avgWeightG}" onchange="adminUpdatePondProp('${p.id}', 'avgWeightG', Number(this.value))"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50" />
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function recalcAdminNewPondDensity() {
+      const size = parseFloat(document.getElementById('adm-new-pond-size')?.value) || 0;
+      const intake = parseFloat(document.getElementById('adm-new-pond-intake')?.value) || 0;
+      const densityEl = document.getElementById('adm-new-pond-density');
+      if (densityEl) {
+        densityEl.value = size > 0 ? (intake / size).toFixed(2) : '0.00';
+      }
+    }
+
+    async function handleAdminAddPond(e) {
+      e.preventDefault();
+      const pondNo = document.getElementById('adm-new-pond-no').value.trim();
+      const stage = document.getElementById('adm-new-pond-stage').value;
+      const cycleId = document.getElementById('adm-new-pond-cycle').value;
+      const ageDays = parseInt(document.getElementById('adm-new-pond-age').value, 10) || 1;
+      const sizeM2 = parseFloat(document.getElementById('adm-new-pond-size').value) || 500;
+      const intakeQty = parseInt(document.getElementById('adm-new-pond-intake').value, 10) || 50000;
+      const densityPerM2 = sizeM2 > 0 ? Number((intakeQty / sizeM2).toFixed(2)) : 0;
+
+      appState.ponds.push({
+        id: 'PND-' + Date.now(),
+        cycleId,
+        pondNo,
+        stage,
+        sizeM2,
+        densityPerM2,
+        intakeQty,
+        ageDays,
+        avgWeightG: stage === 'Nursery' ? getNurseryFormulaParams(ageDays).avgWeightG : 5.0,
+        customDailyFeedKg: null,
+        status: 'Active'
+      });
+
+      showToast(`Pond ${pondNo} added & synced!`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function adminUpdatePondProp(pondId, field, value) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      pond[field] = value;
+      showToast(`Updated ${pond.pondNo} (${field})`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function adminUpdatePondDimensions(pondId, field, value) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      pond[field] = value;
+      const size = Number(pond.sizeM2) || 0;
+      const intake = Number(pond.intakeQty) || 0;
+      pond.densityPerM2 = size > 0 ? Number((intake / size).toFixed(2)) : 0;
+      showToast(`Updated ${pond.pondNo} (Density: ${pond.densityPerM2.toFixed(2)} prawn/m²)`, 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    async function adminDeletePond(pondId) {
+      appState.ponds = appState.ponds.filter(p => p.id !== pondId);
+      showToast('Pond removed & synced', 'info');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // ADMIN TAB 3: FEED TYPES, FORMULAS & REQUIRED FEED (3 DECIMALS)
+    // -------------------------------------------------------------------------
+    function renderAdminFeedRulesView() {
+      const visiblePonds = getFilteredPonds();
+      const fc = appState.feedConfig;
+
+      return `
+        <div class="space-y-4">
+          <!-- Feed Types (Nursery 901/902 & Grow 933p) -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">
+              <i class="fa-solid fa-wheat-awn text-amber-600 mr-1.5"></i>Feed Type Configuration
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
+                <label class="block text-[10px] font-extrabold uppercase text-amber-900 mb-1">Feed 1A • Nursery (Day 1–45)</label>
+                <input type="text" value="${fc.nurseryCode1}" onchange="updateFeedConfigField('nurseryCode1', this.value)"
+                  class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-extrabold" />
+              </div>
+              <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
+                <label class="block text-[10px] font-extrabold uppercase text-amber-900 mb-1">Feed 1B • Nursery (Day 45–60)</label>
+                <input type="text" value="${fc.nurseryCode2}" onchange="updateFeedConfigField('nurseryCode2', this.value)"
+                  class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-extrabold" />
+              </div>
+              <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                <label class="block text-[10px] font-extrabold uppercase text-emerald-900 mb-1">Feed 2 • Grow Pond</label>
+                <input type="text" value="${fc.growCode}" onchange="updateFeedConfigField('growCode', this.value)"
+                  class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-extrabold" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Edit Daily Required Feed Per Pond (0.000 kg) -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">Daily Required Feed Per Pond (kg)</h3>
+              <p class="text-[11px] text-slate-500">Leave blank for automated Nursery/Juvenile formula, or set exact 3-decimal override</p>
+            </div>
+
+            <div class="space-y-2.5">
+              ${visiblePonds.map(p => {
+                const calc = calculatePondDailyFeed(p);
+                return `
+                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div class="text-xs font-extrabold text-slate-900">
+                        ${p.pondNo} <span class="text-slate-500 font-semibold">(${p.stage}, Day ${p.ageDays} • ${getCycleById(p.cycleId).name})</span>
+                      </div>
+                      <div class="text-[11px] text-emerald-700 font-semibold mt-0.5">${calc.formulaExplanation}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <input type="number" step="0.001" min="0"
+                        placeholder="Auto (${calc.requiredKg.toFixed(3)})"
+                        value="${p.customDailyFeedKg !== null ? Number(p.customDailyFeedKg).toFixed(3) : ''}"
+                        onchange="adminSetPondFeedOverride('${p.id}', this.value)"
+                        class="w-36 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold" />
+                      <span class="text-xs font-bold text-slate-600">kg/d</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Reference Formula Tables -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
+              <h4 class="text-xs font-extrabold text-slate-900">Nursery (PL) Ratio Table</h4>
+              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = Ratio × PL Qty</p>
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="bg-slate-100 text-[10px] uppercase text-slate-600">
+                    <th class="p-1.5 border border-slate-200">Day</th>
+                    <th class="p-1.5 border border-slate-200">Avg Wt</th>
+                    <th class="p-1.5 border border-slate-200">Ratio</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${fc.nurseryTable.map(r => `
+                    <tr>
+                      <td class="p-1.5 border border-slate-200 font-bold">Day ${r.day}</td>
+                      <td class="p-1.5 border border-slate-200">${r.weightG} g</td>
+                      <td class="p-1.5 border border-slate-200 font-extrabold text-amber-700">${r.ratio.toFixed(3)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
+              <h4 class="text-xs font-extrabold text-slate-900">Juvenile (Big Udang) Feed Rate</h4>
+              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = (Weight × Rate %) × Qty</p>
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="bg-slate-100 text-[10px] uppercase text-slate-600">
+                    <th class="p-1.5 border border-slate-200">Udang Weight</th>
+                    <th class="p-1.5 border border-slate-200">Feed Rate %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${fc.juvenileTable.map(r => `
+                    <tr>
+                      <td class="p-1.5 border border-slate-200 font-bold">${r.weightG} gram</td>
+                      <td class="p-1.5 border border-slate-200 font-extrabold text-emerald-700">${r.ratePct.toFixed(3)}%</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function updateFeedConfigField(key, val) {
+      appState.feedConfig[key] = val.trim();
+      showToast('Feed code updated & synced!', 'success');
+      await pushToDropbox(false);
+    }
+
+    async function adminSetPondFeedOverride(pondId, val) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      pond.customDailyFeedKg = val.trim() === '' ? null : Number(parseFloat(val).toFixed(3));
+      showToast(`Updated daily feed rule for ${pond.pondNo}`, 'success');
+      renderActiveView();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // ADMIN TAB 4: GENERATE REPORT > PRINT / PDF
+    // -------------------------------------------------------------------------
+    function renderAdminPrintReportView() {
+      const selectedCycle = document.getElementById('pdf-cycle-filter')?.value || 'ALL';
+      const pondsList = appState.ponds.filter(p => selectedCycle === 'ALL' || p.cycleId === selectedCycle);
+
+      return `
+        <div class="space-y-4">
+          <!-- Print Controls (Hidden during actual print) -->
+          <div class="no-print bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">Generate Farm Report</h2>
+                <p class="text-xs text-slate-500">Official A4 Executive & Pond Summary Print / PDF</p>
+              </div>
+              <button onclick="window.print()"
+                class="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs shadow flex items-center gap-2">
+                <i class="fa-solid fa-print text-amber-300"></i>
+                <span>Print / Save PDF</span>
+              </button>
+            </div>
+
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">Filter Report by Cycle</label>
+              <select id="pdf-cycle-filter" onchange="renderActiveView()"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-extrabold">
+                <option value="ALL" ${selectedCycle === 'ALL' ? 'selected' : ''}>All Cycles</option>
+                ${appState.cycles.map(c => `<option value="${c.id}" ${selectedCycle === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <!-- Printable Report Sheet -->
+          <div class="print-sheet bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-5">
+            <div class="border-b-2 border-slate-900 pb-3 flex items-start justify-between">
+              <div>
+                <div class="text-[11px] font-extrabold uppercase tracking-widest text-emerald-700">Selat Aquaculture Management</div>
+                <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 mt-0.5">UDANG GALAH EXECUTIVE FARM REPORT</h1>
+                <p class="text-xs text-slate-600 mt-0.5">Printed: ${new Date().toLocaleString()}</p>
+              </div>
+              <div class="text-right text-xs font-bold text-slate-700">
+                <div>Scope: ${selectedCycle === 'ALL' ? 'All Cycles' : getCycleById(selectedCycle).name}</div>
+                <div>Ponds Reported: ${pondsList.length}</div>
+              </div>
+            </div>
+
+            <!-- Section 1: Pond Production & Balance Table -->
+            <div>
+              <h3 class="text-xs font-extrabold uppercase text-slate-800 mb-2">1. Pond Intake, Feed Intake (kg), Harvest & Balance</h3>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100 text-slate-900 font-extrabold">
+                      <th class="p-2 border border-slate-300">Cycle</th>
+                      <th class="p-2 border border-slate-300">Pond (Stage)</th>
+                      <th class="p-2 border border-slate-300 text-right">Size / Density</th>
+                      <th class="p-2 border border-slate-300 text-right">Intake Qty</th>
+                      <th class="p-2 border border-slate-300 text-right">Feeds (kg)</th>
+                      <th class="p-2 border border-slate-300 text-right">Harvest (kg / pcs)</th>
+                      <th class="p-2 border border-slate-300 text-right">Balance Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${pondsList.map(p => {
+                      const c = getCycleById(p.cycleId);
+                      const m = getPondCalculatedMetrics(p);
+                      return `
+                        <tr>
+                          <td class="p-2 border border-slate-300 font-semibold">${c.name}</td>
+                          <td class="p-2 border border-slate-300 font-bold">${p.pondNo} (${p.stage}, ${p.ageDays}d)</td>
+                          <td class="p-2 border border-slate-300 text-right">${p.sizeM2} m² (${m.densityPerM2.toFixed(1)}/m²)</td>
+                          <td class="p-2 border border-slate-300 text-right">${m.intakeQty.toLocaleString()}</td>
+                          <td class="p-2 border border-slate-300 text-right font-bold">${m.totalFeedKg.toFixed(3)}</td>
+                          <td class="p-2 border border-slate-300 text-right">${m.totalHarvestKg.toFixed(2)} kg / ${m.totalHarvestQty.toLocaleString()}</td>
+                          <td class="p-2 border border-slate-300 text-right font-extrabold">${m.balanceQty.toLocaleString()}</td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Section 2: Sales & Lorry Dispatches -->
+            <div class="print-break-inside">
+              <h3 class="text-xs font-extrabold uppercase text-slate-800 mb-2">2. Lorry Sales Dispatch Records</h3>
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100 text-slate-900 font-extrabold">
+                    <th class="p-2 border border-slate-300">Date</th>
+                    <th class="p-2 border border-slate-300">Cycle</th>
+                    <th class="p-2 border border-slate-300">Lorry Number</th>
+                    <th class="p-2 border border-slate-300 text-right">Bakuls</th>
+                    <th class="p-2 border border-slate-300 text-right">Total Net Weight (kg)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${appState.logs.filter(l => l.type === 'sales' && (selectedCycle === 'ALL' || l.cycleId === selectedCycle)).map(s => `
+                    <tr>
+                      <td class="p-2 border border-slate-300">${s.date}</td>
+                      <td class="p-2 border border-slate-300">${s.cycleId ? getCycleById(s.cycleId).name : '-'}</td>
+                      <td class="p-2 border border-slate-300 font-bold">${s.lorryNo}</td>
+                      <td class="p-2 border border-slate-300 text-right">${s.bakuls?.length || 0}</td>
+                      <td class="p-2 border border-slate-300 text-right font-extrabold">${Number(s.totalNetKg).toFixed(2)} kg</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 9. BOOTSTRAP & INITIALIZATION
+    // =========================================================================
+    function renderEntireApp() {
+      renderCycleFilterBar();
+      renderBottomNavigation();
+      renderActiveView();
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      checkUrlDeviceSyncHydration();
+      updateRoleHeaderBadge();
+      renderEntireApp();
+
+      if (hasDropboxConfigured()) {
+        await pullFromDropbox(false);
+      } else {
+        setSyncBadge('local', 'Local');
+      }
+      startBackgroundPolling();
+    });
+  </script>
+</body>
+</html>
