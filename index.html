@@ -490,6 +490,11 @@
     let confirmDeleteCycleId = null;
     let pendingLogAuth = null; // { action: 'edit' | 'delete', logId: string }
     let editingLogId = null;
+    let latestSubmittedLogIds = {
+      sampling: null,
+      feeding: null,
+      harvest: null
+    };
 
     // Dropbox sync state & strict boot hydration gate
     let activeDropboxPath = DROPBOX_PRIMARY_PATH;
@@ -1554,6 +1559,102 @@
       `;
     }
 
+    function renderTodayTabLogsSection(logType, titleText, accentTheme = 'emerald') {
+      const today = todayDateISO();
+      const visiblePondIds = new Set(getVisiblePonds().map(p => p.id));
+
+      const todayLogs = appState.logs
+        .filter(l => l.type === logType && l.date === today)
+        .filter(l => activeCycleFilter === 'ALL' || l.cycleId === activeCycleFilter || (l.pondId && visiblePondIds.has(l.pondId)))
+        .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '') || (a.id || '').localeCompare(b.id || ''));
+
+      const latestId = latestSubmittedLogIds[logType] || (todayLogs.length > 0 ? todayLogs[todayLogs.length - 1].id : null);
+
+      const themeStyles = {
+        emerald: {
+          pill: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+          highlightCard: 'bg-emerald-50/90 border-2 border-emerald-500 shadow-sm',
+          latestTag: 'bg-emerald-600 text-white',
+          valueColor: 'text-emerald-700'
+        },
+        amber: {
+          pill: 'bg-amber-50 text-amber-800 border-amber-200',
+          highlightCard: 'bg-amber-50/90 border-2 border-amber-500 shadow-sm',
+          latestTag: 'bg-amber-500 text-slate-950',
+          valueColor: 'text-amber-700'
+        },
+        cyan: {
+          pill: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+          highlightCard: 'bg-cyan-50/90 border-2 border-cyan-500 shadow-sm',
+          latestTag: 'bg-cyan-600 text-white',
+          valueColor: 'text-cyan-700'
+        }
+      }[accentTheme] || {
+        pill: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        highlightCard: 'bg-emerald-50/90 border-2 border-emerald-500 shadow-sm',
+        latestTag: 'bg-emerald-600 text-white',
+        valueColor: 'text-emerald-700'
+      };
+
+      return `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">${titleText}</h3>
+              <p class="text-[11px] text-slate-500">Today (${today}) • Ascending order • Auto-refreshes next day</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full border text-[11px] font-extrabold shrink-0 ${themeStyles.pill}">
+              ${todayLogs.length} Today
+            </span>
+          </div>
+
+          <div class="space-y-2.5">
+            ${todayLogs.length === 0 ? `
+              <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-semibold">
+                No entries submitted today yet. Submit above to log here.
+              </div>
+            ` : todayLogs.map((log, idx) => {
+              const pond = log.pondId ? getPondById(log.pondId) : null;
+              const cycle = getCycleById(log.cycleId || pond?.cycleId);
+              const isLatest = log.id === latestId;
+              const timeLabel = log.createdAt
+                ? new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : log.date;
+
+              let summaryLine = '';
+              let subLine = '';
+              if (logType === 'sampling') {
+                summaryLine = `Avg Weight: <span class="${themeStyles.valueColor}">${Number(log.avgWeightG).toFixed(2)} g</span> (${log.sampledQty} pcs)`;
+                subLine = `Gross: ${Number(log.grossWeightKg).toFixed(3)} kg • Tare: ${Number(log.emptyBakulKg).toFixed(3)} kg • Net: ${Number(log.netWeightKg).toFixed(3)} kg`;
+              } else if (logType === 'feeding') {
+                summaryLine = `Fed: <span class="${themeStyles.valueColor}">${Number(log.totalFedKg).toFixed(3)} kg</span> <span class="text-slate-500 font-semibold">(Req: ${Number(log.requiredKg || 0).toFixed(3)} kg • ${log.status || 'Complete'})</span>`;
+                subLine = `AM: ${Number(log.morningKg || 0).toFixed(3)} kg • Noon: ${Number(log.noonKg || 0).toFixed(3)} kg • PM: ${Number(log.eveningKg || 0).toFixed(3)} kg`;
+              } else if (logType === 'harvest') {
+                summaryLine = `Net Harvest: <span class="${themeStyles.valueColor}">${Number(log.totalNetKg).toFixed(2)} kg</span> (${Number(log.estimatedQty).toLocaleString()} pcs)`;
+                subLine = `${Array.isArray(log.bakuls) ? log.bakuls.length : 0} bakul(s) • Empty Bakul Tare: ${Number(log.emptyBakulKg || 0).toFixed(3)} kg`;
+              }
+
+              return `
+                <div class="p-3.5 rounded-2xl transition ${isLatest ? themeStyles.highlightCard : 'bg-slate-50 border border-slate-200'}">
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-extrabold">#${idx + 1}</span>
+                      <span class="text-xs font-extrabold text-slate-900">${pond ? pond.pondNo : 'Pond'}</span>
+                      <span class="text-[11px] font-semibold text-slate-500">• ${cycle.name}</span>
+                      ${isLatest ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${themeStyles.latestTag}">Latest</span>` : ''}
+                    </div>
+                    <span class="text-[11px] font-bold text-slate-500 shrink-0">${timeLabel}</span>
+                  </div>
+                  <div class="text-xs font-extrabold text-slate-900">${summaryLine}</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5">${subLine}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
     // =========================================================================
     // 9. USER TAB 1: WEIGHT SAMPLING (GROW PONDS ONLY, 3 DECIMAL SUPPORT)
     // =========================================================================
@@ -1654,6 +1755,8 @@
               </button>
             </form>
           </div>
+
+          ${renderTodayTabLogsSection('sampling', "Today's Sampling Logs", 'emerald')}
         </div>
       `;
     }
@@ -1706,8 +1809,11 @@
 
       pond.avgWeightG = avgWeightG;
 
+      const newLogId = `LOG-${Date.now()}`;
+      latestSubmittedLogIds.sampling = newLogId;
+
       appState.logs.unshift({
-        id: `LOG-${Date.now()}`,
+        id: newLogId,
         type: 'sampling',
         date,
         pondId: pond.id,
@@ -1869,6 +1975,8 @@
               </div>
             </form>
           </div>
+
+          ${renderTodayTabLogsSection('feeding', "Today's Feeding Logs", 'amber')}
         </div>
       `;
     }
@@ -1934,8 +2042,11 @@
         return;
       }
 
+      const newLogId = `LOG-${Date.now()}`;
+      latestSubmittedLogIds.feeding = newLogId;
+
       appState.logs.unshift({
-        id: `LOG-${Date.now()}`,
+        id: newLogId,
         type: 'feeding',
         date,
         pondId: pond.id,
@@ -2053,6 +2164,8 @@
               </button>
             </form>
           </div>
+
+          ${renderTodayTabLogsSection('harvest', "Today's Harvest Logs", 'cyan')}
         </div>
       `;
       recalcHarvestTotals();
@@ -2109,8 +2222,11 @@
       const totalNetKg = Number(validBakuls.reduce((sum, g) => sum + (g - emptyBakulKg), 0).toFixed(2));
       const estimatedQty = Math.round(totalNetKg * 20);
 
+      const newLogId = `LOG-${Date.now()}`;
+      latestSubmittedLogIds.harvest = newLogId;
+
       appState.logs.unshift({
-        id: `LOG-${Date.now()}`,
+        id: newLogId,
         type: 'harvest',
         date,
         pondId: pond.id,
@@ -3955,8 +4071,10 @@ ${bodyLines || 'No pond records.'}`;
         const currentDay = todayDateISO();
         if (currentDay !== lastCheckedDate) {
           lastCheckedDate = currentDay;
-          if (applyDailyAgeProgression(appState)) {
-            renderAllUI();
+          latestSubmittedLogIds = { sampling: null, feeding: null, harvest: null };
+          const agedUp = applyDailyAgeProgression(appState);
+          renderAllUI();
+          if (agedUp) {
             await pushToDropbox(false);
           }
         }
