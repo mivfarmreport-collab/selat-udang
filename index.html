@@ -2179,6 +2179,11 @@
         salesBakulWeights = [''];
       }
       const defaultCycleId = activeCycleFilter !== 'ALL' ? activeCycleFilter : (appState.cycles[0]?.id || '');
+      const salesLogs = appState.logs.filter(l => {
+        if (l.type !== 'sales') return false;
+        if (activeCycleFilter !== 'ALL' && l.cycleId && l.cycleId !== activeCycleFilter) return false;
+        return true;
+      });
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -2274,9 +2279,80 @@
               </div>
             </form>
           </div>
+
+          <!-- Sales Dispatch Logs Section at Bottom of Sales Page -->
+          <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">Sales Dispatch Logs</h3>
+                <p class="text-[11px] text-slate-500">Amend & Delete require password • Print/PDF Slip</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold">${salesLogs.length} Records</span>
+            </div>
+
+            <div class="space-y-2.5">
+              ${salesLogs.length === 0 ? `
+                <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-semibold">
+                  No sales dispatch records logged yet. Submit a lorry dispatch above to see it here.
+                </div>
+              ` : salesLogs.map(log => {
+                const cycle = getCycleById(log.cycleId);
+                const bakulCount = Array.isArray(log.bakuls) ? log.bakuls.length : 0;
+                return `
+                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">LORRY ${log.lorryNo}</span>
+                        <span class="text-[11px] font-bold text-slate-600">${log.date}</span>
+                        <span class="text-[11px] font-semibold text-slate-500">• ${cycle.name}</span>
+                      </div>
+                      <div class="text-xs font-extrabold text-slate-900">
+                        Net Sales: <span class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</span>
+                        <span class="text-[11px] font-semibold text-slate-500">(${bakulCount} bakul${bakulCount === 1 ? '' : 's'} • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg)</span>
+                      </div>
+                    </div>
+
+                    <!-- Right-Side Actions: Amend (Password), Delete (Password), Print/PDF -->
+                    <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                      <button type="button" onclick="requestLogAuth('edit', '${log.id}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-extrabold text-slate-700 flex items-center gap-1 shadow-2xs">
+                        <i class="fa-solid fa-pen-to-square text-emerald-700"></i> Amend
+                      </button>
+                      <button type="button" onclick="requestLogAuth('delete', '${log.id}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-[11px] font-extrabold text-rose-700 flex items-center gap-1">
+                        <i class="fa-solid fa-trash-can"></i> Delete
+                      </button>
+                      <button type="button" onclick="printSalesLogById('${log.id}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold flex items-center gap-1 shadow-2xs">
+                        <i class="fa-solid fa-print"></i> Print/PDF
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
         </div>
       `;
       recalcSalesTotals();
+    }
+
+    function printSalesLogById(logId) {
+      const log = appState.logs.find(l => l.id === logId && l.type === 'sales');
+      if (!log) return;
+      const cycleName = getCycleById(log.cycleId).name;
+      const bakuls = (Array.isArray(log.bakuls) && log.bakuls.length > 0)
+        ? log.bakuls
+        : [Number(log.totalNetKg || 0) + Number(log.emptyBakulKg || 0)];
+
+      printSalesDispatchReceipt({
+        date: log.date,
+        lorryNo: log.lorryNo,
+        cycleName,
+        emptyBakulKg: log.emptyBakulKg || 0,
+        bakuls,
+        totalNetKg: log.totalNetKg
+      });
     }
 
     function addSalesBakulRow() {
