@@ -1659,12 +1659,12 @@
               <div class="grid grid-cols-3 gap-2.5">
                 <div>
                   <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Empty Bakul (kg)</label>
-                  <input type="number" step="0.01" min="0" id="samp-empty-wt" placeholder="0.00" oninput="recalcSamplingAvgWeight()" required
+                  <input type="number" step="0.001" min="0" id="samp-empty-wt" placeholder="0.000" oninput="recalcSamplingAvgWeight()" required
                     class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
                 </div>
                 <div>
                   <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Gross Weight (kg)</label>
-                  <input type="number" step="0.01" min="0.01" id="samp-gross-wt" placeholder="0.00" oninput="recalcSamplingAvgWeight()" required
+                  <input type="number" step="0.001" min="0.001" id="samp-gross-wt" placeholder="0.000" oninput="recalcSamplingAvgWeight()" required
                     class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
                 </div>
                 <div>
@@ -1678,7 +1678,7 @@
               <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
                 <div>
                   <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Udang Average Weight</div>
-                  <div id="samp-net-sub" class="text-[11px] text-emerald-300 font-semibold mt-0.5">Net Sample: 0.00 kg</div>
+                  <div id="samp-net-sub" class="text-[11px] text-emerald-300 font-semibold mt-0.5">Net Sample: 0.000 kg</div>
                 </div>
                 <div class="text-right">
                   <span id="samp-avg-g-display" class="text-2xl font-extrabold text-amber-400">0.00</span>
@@ -1737,7 +1737,7 @@
 
       const subEl = document.getElementById('samp-net-sub');
       const avgEl = document.getElementById('samp-avg-g-display');
-      if (subEl) subEl.textContent = `Net Sample: ${netKg.toFixed(2)} kg`;
+      if (subEl) subEl.textContent = `Net Sample: ${netKg.toFixed(3)} kg`;
       if (avgEl) avgEl.textContent = avgG.toFixed(2);
     }
 
@@ -1745,8 +1745,8 @@
       e.preventDefault();
       const date = document.getElementById('samp-date').value;
       const pondId = document.getElementById('samp-pond-id').value;
-      const emptyBakulKg = parseFloat(document.getElementById('samp-empty-wt').value) || 0;
-      const grossWeightKg = parseFloat(document.getElementById('samp-gross-wt').value) || 0;
+      const emptyBakulKg = Number((parseFloat(document.getElementById('samp-empty-wt').value) || 0).toFixed(3));
+      const grossWeightKg = Number((parseFloat(document.getElementById('samp-gross-wt').value) || 0).toFixed(3));
       const sampledQty = parseInt(document.getElementById('samp-qty').value, 10) || 0;
 
       if (grossWeightKg <= emptyBakulKg || sampledQty <= 0) {
@@ -1754,7 +1754,7 @@
         return;
       }
 
-      const netWeightKg = Number((grossWeightKg - emptyBakulKg).toFixed(2));
+      const netWeightKg = Number((grossWeightKg - emptyBakulKg).toFixed(3));
       const avgWeightG = Number(((netWeightKg * 1000) / sampledQty).toFixed(2));
       const pond = getPondById(pondId);
 
@@ -1840,17 +1840,17 @@
                 <div class="grid grid-cols-3 gap-2">
                   <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
                     <label class="block text-[10px] font-extrabold text-slate-600 mb-1">7–8 AM (30%)</label>
-                    <input type="number" step="0.001" min="0" id="feed-morning-kg" value="${calc.split.morning.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                    <input type="number" step="0.001" min="0" id="feed-morning-kg" placeholder="e.g. ${calc.split.morning.toFixed(3)}" oninput="recalcActualFeedSum()" required
                       class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
                   </div>
                   <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
                     <label class="block text-[10px] font-extrabold text-slate-600 mb-1">12–1 PM (20%)</label>
-                    <input type="number" step="0.001" min="0" id="feed-noon-kg" value="${calc.split.noon.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                    <input type="number" step="0.001" min="0" id="feed-noon-kg" placeholder="e.g. ${calc.split.noon.toFixed(3)}" oninput="recalcActualFeedSum()" required
                       class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
                   </div>
                   <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
                     <label class="block text-[10px] font-extrabold text-slate-600 mb-1">6–7 PM (50%)</label>
-                    <input type="number" step="0.001" min="0" id="feed-evening-kg" value="${calc.split.evening.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                    <input type="number" step="0.001" min="0" id="feed-evening-kg" placeholder="e.g. ${calc.split.evening.toFixed(3)}" oninput="recalcActualFeedSum()" required
                       class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
                   </div>
                 </div>
@@ -1859,7 +1859,7 @@
               <div class="grid grid-cols-2 gap-2.5 items-center p-3.5 rounded-2xl bg-slate-900 text-white">
                 <div>
                   <div class="text-[10px] font-bold uppercase text-slate-400">Actual Feed Total</div>
-                  <div class="text-xl font-extrabold text-amber-400 mt-0.5"><span id="feed-actual-total">${calc.requiredKg.toFixed(3)}</span> <span class="text-xs text-amber-200">kg</span></div>
+                  <div class="text-xl font-extrabold text-amber-400 mt-0.5"><span id="feed-actual-total">0.000</span> <span class="text-xs text-amber-200">kg</span></div>
                 </div>
                 <div>
                   <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Feeding Status</label>
@@ -1932,14 +1932,32 @@
       const mEl = document.getElementById('feed-morning-kg');
       const nEl = document.getElementById('feed-noon-kg');
       const eEl = document.getElementById('feed-evening-kg');
-      if (mEl) mEl.value = calc.split.morning.toFixed(3);
-      if (nEl) nEl.value = calc.split.noon.toFixed(3);
-      if (eEl) eEl.value = calc.split.evening.toFixed(3);
+      if (mEl) {
+        mEl.value = '';
+        mEl.placeholder = `e.g. ${calc.split.morning.toFixed(3)}`;
+      }
+      if (nEl) {
+        nEl.value = '';
+        nEl.placeholder = `e.g. ${calc.split.noon.toFixed(3)}`;
+      }
+      if (eEl) {
+        eEl.value = '';
+        eEl.placeholder = `e.g. ${calc.split.evening.toFixed(3)}`;
+      }
       recalcActualFeedSum();
     }
 
     function autoFillRecommendedSplits() {
-      onFeedingPondChange();
+      const pondId = document.getElementById('feed-pond-id')?.value;
+      const pond = getPondById(pondId);
+      const calc = calculatePondDailyFeed(pond);
+      const mEl = document.getElementById('feed-morning-kg');
+      const nEl = document.getElementById('feed-noon-kg');
+      const eEl = document.getElementById('feed-evening-kg');
+      if (mEl) mEl.value = calc.split.morning.toFixed(3);
+      if (nEl) nEl.value = calc.split.noon.toFixed(3);
+      if (eEl) eEl.value = calc.split.evening.toFixed(3);
+      recalcActualFeedSum();
       showToast('Filled recommended 30% / 20% / 50% splits', 'info');
     }
 
@@ -2822,7 +2840,7 @@
 
       let detailsHtml = '';
       if (log.type === 'sampling') {
-        detailsHtml = `Net: <b>${Number(log.netWeightKg).toFixed(2)} kg</b> • Sample: <b>${log.sampledQty} pcs</b> • Avg Weight: <b class="text-emerald-700">${Number(log.avgWeightG).toFixed(2)} g</b>`;
+        detailsHtml = `Net: <b>${Number(log.netWeightKg).toFixed(3)} kg</b> (Gross ${Number(log.grossWeightKg).toFixed(3)} - Tare ${Number(log.emptyBakulKg).toFixed(3)}) • Sample: <b>${log.sampledQty} pcs</b> • Avg Weight: <b class="text-emerald-700">${Number(log.avgWeightG).toFixed(2)} g</b>`;
       } else if (log.type === 'feeding') {
         detailsHtml = `Total Fed: <b class="text-amber-700">${Number(log.totalFedKg).toFixed(3)} kg</b> (Req: ${Number(log.requiredKg).toFixed(3)} kg) • AM ${Number(log.morningKg).toFixed(3)} / Noon ${Number(log.noonKg).toFixed(3)} / PM ${Number(log.eveningKg).toFixed(3)} • <b>${log.status}</b>`;
       } else if (log.type === 'harvest') {
@@ -2914,11 +2932,11 @@
           <div class="grid grid-cols-3 gap-2">
             <div>
               <label class="block text-[10px] font-bold text-slate-600 mb-1">Empty Bakul (kg)</label>
-              <input type="number" step="0.01" id="amend-empty-kg" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <input type="number" step="0.001" id="amend-empty-kg" value="${Number(log.emptyBakulKg).toFixed(3)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-600 mb-1">Gross Wt (kg)</label>
-              <input type="number" step="0.01" id="amend-gross-kg" value="${log.grossWeightKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <input type="number" step="0.001" id="amend-gross-kg" value="${Number(log.grossWeightKg).toFixed(3)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-600 mb-1">Udang Qty</label>
@@ -2990,13 +3008,13 @@
       log.date = document.getElementById('amend-log-date').value;
 
       if (log.type === 'sampling') {
-        const emptyKg = parseFloat(document.getElementById('amend-empty-kg').value) || 0;
-        const grossKg = parseFloat(document.getElementById('amend-gross-kg').value) || 0;
+        const emptyKg = Number((parseFloat(document.getElementById('amend-empty-kg').value) || 0).toFixed(3));
+        const grossKg = Number((parseFloat(document.getElementById('amend-gross-kg').value) || 0).toFixed(3));
         const qty = parseInt(document.getElementById('amend-samp-qty').value, 10) || 1;
         log.emptyBakulKg = emptyKg;
         log.grossWeightKg = grossKg;
         log.sampledQty = qty;
-        log.netWeightKg = Number(Math.max(0, grossKg - emptyKg).toFixed(2));
+        log.netWeightKg = Number(Math.max(0, grossKg - emptyKg).toFixed(3));
         log.avgWeightG = Number(((log.netWeightKg * 1000) / qty).toFixed(2));
         const pond = getPondById(log.pondId);
         if (pond) pond.avgWeightG = log.avgWeightG;
