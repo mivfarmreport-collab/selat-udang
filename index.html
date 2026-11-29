@@ -309,7 +309,7 @@
           <span class="text-[10px] font-bold text-indigo-700">Auto-Hydrates Device</span>
         </div>
         <p class="text-[11px] text-indigo-900/80">
-          Generates an encrypted-format URL encoding your Refresh Token, App Key, App Secret, and Access Token so another phone/tablet connects immediately on open.
+          Generates an encoded URL containing your Refresh Token, App Key, App Secret, and Access Token so another phone/tablet connects immediately on open.
         </p>
         <div class="flex gap-2">
           <input type="text" id="dbx-device-sync-url" readonly value="Configure credentials above to generate link"
@@ -392,14 +392,31 @@
     // =========================================================================
     // 1. CONSTANTS & DEFAULT FARM DATA MODEL (CYCLES & PONDS ONLY)
     // =========================================================================
-    const LOCAL_STATE_KEY = 'ug_farm_selat_state_v3';
-    const LOCAL_DBX_KEY = 'ug_farm_selat_dbx_v3';
+    const LOCAL_STATE_KEY = 'ug_farm_selat_state_v4';
+    const LOCAL_DBX_KEY = 'ug_farm_selat_dbx_v4';
     const DROPBOX_FILE_PATH = '/data/selat_data.json';
+
+    function todayDateISO() {
+      const now = new Date();
+      const tzOffset = now.getTimezoneOffset() * 60000;
+      return new Date(now - tzOffset).toISOString().split('T')[0];
+    }
+
+    function diffCalendarDays(fromISODate, toISODate) {
+      if (!fromISODate || !toISODate) return 0;
+      const [y1, m1, d1] = fromISODate.split('-').map(Number);
+      const [y2, m2, d2] = toISODate.split('-').map(Number);
+      if (!y1 || !m1 || !d1 || !y2 || !m2 || !d2) return 0;
+      const utc1 = Date.UTC(y1, m1 - 1, d1);
+      const utc2 = Date.UTC(y2, m2 - 1, d2);
+      const elapsed = Math.floor((utc2 - utc1) / 86400000);
+      return Math.max(0, elapsed);
+    }
 
     const DEFAULT_FARM_STATE = {
       meta: {
         lastUpdated: new Date().toISOString(),
-        version: 3,
+        version: 4,
         adminPassword: '1234'
       },
       cycles: [
@@ -428,6 +445,7 @@
           densityPerM2: 125,
           intakeQty: 50000,
           ageDays: 30,
+          ageBaseDate: todayDateISO(),
           avgWeightG: 1.0,
           customDailyFeedKg: null,
           status: 'Active'
@@ -441,6 +459,7 @@
           densityPerM2: 25,
           intakeQty: 30000,
           ageDays: 78,
+          ageBaseDate: todayDateISO(),
           avgWeightG: 22.5,
           customDailyFeedKg: null,
           status: 'Active'
@@ -454,6 +473,7 @@
           densityPerM2: 24,
           intakeQty: 36000,
           ageDays: 92,
+          ageBaseDate: todayDateISO(),
           avgWeightG: 31.0,
           customDailyFeedKg: null,
           status: 'Active'
@@ -467,6 +487,7 @@
           densityPerM2: 100,
           intakeQty: 35000,
           ageDays: 20,
+          ageBaseDate: todayDateISO(),
           avgWeightG: 0.5,
           customDailyFeedKg: null,
           status: 'Active'
@@ -566,7 +587,7 @@
     // Executive Report filter & sort state
     let execFilterCycle = 'ALL';
     let execFilterPondNo = 'ALL';
-    let execSortBy = 'cycle_pond'; // 'cycle_pond' | 'pond_az' | 'harvest_desc' | 'feeds_desc' | 'intake_desc' | 'balance_desc'
+    let execSortBy = 'cycle_pond';
 
     // Dynamic multi-bakul arrays
     let harvestBakulWeights = [''];
@@ -582,14 +603,43 @@
     let lastDropboxRev = null;
     let isSyncBusy = false;
     let backgroundPollTimer = null;
+    let midnightAgeTimer = null;
 
     // =========================================================================
-    // 3. STATE PERSISTENCE & LEGACY SCHEMA MIGRATION
+    // 3. STATE PERSISTENCE, SCHEMA MIGRATION & AUTO DAILY PRAWN AGE ENGINE
     // =========================================================================
-    function todayDateISO() {
-      const now = new Date();
-      const tzOffset = now.getTimezoneOffset() * 60000;
-      return new Date(now - tzOffset).toISOString().split('T')[0];
+    function getEffectivePondAgeDays(pond) {
+      if (!pond) return 1;
+      const baseAge = Math.max(1, Number(pond.ageDays) || 1);
+      const anchorDate = pond.ageBaseDate || todayDateISO();
+      const elapsedDays = diffCalendarDays(anchorDate, todayDateISO());
+      return baseAge + elapsedDays;
+    }
+
+    /**
+     * Advances stored pond.ageDays +1 per elapsed calendar day and updates ageBaseDate
+     * so age & daily required feed remain synchronized across sessions and Dropbox sync.
+     */
+    function applyDailyAgeProgression(stateObj) {
+      if (!stateObj || !Array.isArray(stateObj.ponds)) return false;
+      const today = todayDateISO();
+      let didAdvance = false;
+
+      stateObj.ponds.forEach(p => {
+        if (!p.ageBaseDate) {
+          p.ageBaseDate = today;
+          didAdvance = true;
+        } else {
+          const elapsed = diffCalendarDays(p.ageBaseDate, today);
+          if (elapsed > 0) {
+            p.ageDays = (Number(p.ageDays) || 1) + elapsed;
+            p.ageBaseDate = today;
+            didAdvance = true;
+          }
+        }
+      });
+
+      return didAdvance;
     }
 
     function migrateAndNormalizeState(raw) {
@@ -608,7 +658,7 @@
 
       const fallbackCycleId = cycles[0]?.id || 'CYC-2026-01';
 
-      // Flatten legacy houses/ponds structures if present, removing houseId completely
+      // Flatten legacy houses/ponds structures if present
       let extractedPonds = Array.isArray(raw.ponds) ? raw.ponds : [];
       if (extractedPonds.length === 0 && Array.isArray(raw.houses)) {
         raw.houses.forEach(h => {
@@ -616,10 +666,15 @@
         });
       }
 
+      const today = todayDateISO();
       const ponds = extractedPonds.map((p, idx) => {
         const sizeM2 = Number(p.sizeM2) || 500;
         const densityPerM2 = Number(p.densityPerM2) || 25;
         const intakeQty = Number(p.intakeQty) || Math.round(sizeM2 * densityPerM2);
+        const anchorDate = p.ageBaseDate || today;
+        const elapsed = diffCalendarDays(anchorDate, today);
+        const currentAgeDays = Math.max(1, (Number(p.ageDays) || 1) + elapsed);
+
         return {
           id: p.id || `PND-${Date.now()}-${idx}`,
           cycleId: cycles.some(c => c.id === p.cycleId) ? p.cycleId : fallbackCycleId,
@@ -628,7 +683,8 @@
           sizeM2,
           densityPerM2,
           intakeQty,
-          ageDays: Number(p.ageDays) || 1,
+          ageDays: currentAgeDays,
+          ageBaseDate: today,
           avgWeightG: Number(p.avgWeightG) || 1.0,
           customDailyFeedKg: (p.customDailyFeedKg !== null && p.customDailyFeedKg !== '' && !isNaN(Number(p.customDailyFeedKg)))
             ? Number(p.customDailyFeedKg)
@@ -669,7 +725,8 @@
       try {
         const stored = localStorage.getItem(LOCAL_STATE_KEY);
         if (!stored) return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
-        return migrateAndNormalizeState(JSON.parse(stored));
+        const normalized = migrateAndNormalizeState(JSON.parse(stored));
+        return normalized;
       } catch (err) {
         console.error('Failed to load local state:', err);
         return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
@@ -733,7 +790,6 @@
               appSecret: parsed.appSecret || '',
               accessToken: parsed.accessToken || ''
             });
-            // Clean URL hash/query without reloading
             window.history.replaceState({}, document.title, window.location.pathname);
             showToast('1-Tap Device Sync Link applied! Hydrating cloud data...', 'success');
           }
@@ -876,7 +932,6 @@
           }
         });
 
-        // Auto-retry once via refresh token if 401 expired
         if (res.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
           token = await getValidAccessToken(true);
           res = await fetch('https://content.dropboxapi.com/2/files/download', {
@@ -889,7 +944,6 @@
         }
 
         if (res.status === 409) {
-          // File does not exist yet on Dropbox; seed it with current state
           isSyncBusy = false;
           await pushToDropbox(manualFeedback);
           return;
@@ -914,7 +968,6 @@
             activeCycleFilter = 'ALL';
           }
 
-          // Non-destructive re-render: avoid disrupting active text/number input typing
           const focusedTag = document.activeElement?.tagName;
           const isTyping = focusedTag === 'INPUT' || focusedTag === 'TEXTAREA' || focusedTag === 'SELECT';
           if (!isTyping || manualFeedback) {
@@ -1041,7 +1094,22 @@
         if (hasDropboxConfigured() && !document.hidden) {
           pullFromDropbox(false);
         }
-      }, 15000);
+      }, 25000);
+    }
+
+    // Automatically roll forward pond age +1 when calendar date changes while app is open
+    function startMidnightAgeWatcher() {
+      if (midnightAgeTimer) clearInterval(midnightAgeTimer);
+      midnightAgeTimer = setInterval(async () => {
+        const progressed = applyDailyAgeProgression(appState);
+        if (progressed) {
+          saveLocalFarmState(true);
+          renderEntireApp();
+          if (hasDropboxConfigured()) {
+            await pushToDropbox(false);
+          }
+        }
+      }, 60000);
     }
 
     // =========================================================================
@@ -1098,7 +1166,13 @@
       };
     }
 
-    // Interpolate Nursery PL parameters from Admin table
+    /**
+     * Nursery (PL) Formula:
+     * Day 1 = 0.05g (ratio 0.010), Day 10 = 0.10g (ratio 0.010),
+     * Day 20 = 0.50g (ratio 0.040), Day 30 = 1.00g (ratio 0.060),
+     * Day 40 = 1.50g (ratio 0.080), Day 50 = 2.00g (ratio 0.120),
+     * and continues increasing linearly after Day 50 (+0.040 ratio & +0.50g per 10 days).
+     */
     function getNurseryFormulaParams(ageDays) {
       const table = [...appState.feedConfig.nurseryTable].sort((a, b) => a.day - b.day);
       const d = Math.max(1, Number(ageDays) || 1);
@@ -1106,12 +1180,13 @@
       if (d <= table[0].day) {
         return { avgWeightG: table[0].weightG, ratio: table[0].ratio };
       }
+
       const last = table[table.length - 1];
       if (d >= last.day) {
-        // Extrapolate +0.040 ratio per 10 days after day 50
+        // Continues increasing after Day 50 (+0.040 ratio & +0.50g per 10 days)
         const extraIntervals = (d - last.day) / 10;
         return {
-          avgWeightG: Number((last.weightG + extraIntervals * 0.5).toFixed(2)),
+          avgWeightG: Number((last.weightG + extraIntervals * 0.50).toFixed(2)),
           ratio: Number((last.ratio + extraIntervals * 0.040).toFixed(4))
         };
       }
@@ -1130,14 +1205,23 @@
       return { avgWeightG: 0.05, ratio: 0.010 };
     }
 
-    // Interpolate Juvenile / Grow Pond Feed Rate % from Admin table
-    function getJuvenileFeedRatePct(avgWeightG) {
+    /**
+     * Juvenile (Big Udang) Formula:
+     * 2g = 6.000%, 10g = 4.788%, 20g = 3.273%, 30g = 1.758%,
+     * and remains fixed at 1.000% (1%) once weight >= 35g OR age >= Day 35.
+     */
+    function getJuvenileFeedRatePct(avgWeightG, ageDays = 1) {
       const table = [...appState.feedConfig.juvenileTable].sort((a, b) => a.weightG - b.weightG);
       const w = Math.max(0.5, Number(avgWeightG) || 2);
+      const d = Math.max(1, Number(ageDays) || 1);
+      const last = table[table.length - 1]; // { weightG: 35, ratePct: 1.000 }
+
+      // Remain at 1% after Day 35 or >= 35g
+      if (w >= last.weightG || d >= 35) {
+        return last.ratePct;
+      }
 
       if (w <= table[0].weightG) return table[0].ratePct;
-      const last = table[table.length - 1];
-      if (w >= last.weightG) return last.ratePct;
 
       for (let i = 0; i < table.length - 1; i++) {
         const p1 = table[i];
@@ -1147,7 +1231,7 @@
           return Number((p1.ratePct + t * (p2.ratePct - p1.ratePct)).toFixed(3));
         }
       }
-      return 3.000;
+      return last.ratePct;
     }
 
     function calculatePondDailyFeed(pond) {
@@ -1162,7 +1246,7 @@
 
       const metrics = getPondCalculatedMetrics(pond);
       const activeQty = metrics.balanceQty > 0 ? metrics.balanceQty : pond.intakeQty;
-      const age = Number(pond.ageDays) || 1;
+      const age = getEffectivePondAgeDays(pond);
       const weightG = Number(pond.avgWeightG) || 1;
 
       let feedCode = '';
@@ -1182,15 +1266,14 @@
         formulaExplanation = `Admin Fixed Feed Override: ${rawRequiredKg.toFixed(3)} kg/day`;
       } else if (pond.stage === 'Nursery') {
         const { avgWeightG, ratio } = getNurseryFormulaParams(age);
-        // Formula: Daily Feeds (kg) = Ratio * PL qty (scaled to kg if PL count is in thousands)
         const product = ratio * activeQty;
         rawRequiredKg = product > 500 ? (product / 1000) : product;
         formulaExplanation = `Nursery PL Formula (Day ${age}, ~${avgWeightG}g): Ratio ${ratio.toFixed(3)} × ${activeQty.toLocaleString()} PL = ${rawRequiredKg.toFixed(3)} kg`;
       } else {
-        const ratePct = getJuvenileFeedRatePct(weightG);
-        // Formula: Daily Feeds (kg) = ((udang weight_g * Feed rate %) * Udang qty) / 1000g
+        const ratePct = getJuvenileFeedRatePct(weightG, age);
         rawRequiredKg = ((weightG * (ratePct / 100)) * activeQty) / 1000;
-        formulaExplanation = `Juvenile Formula (${weightG}g × ${ratePct.toFixed(3)}% × ${activeQty.toLocaleString()} pcs) = ${rawRequiredKg.toFixed(3)} kg`;
+        const capNote = (weightG >= 35 || age >= 35) ? ' • 1% cap' : '';
+        formulaExplanation = `Juvenile Formula (Day ${age}, ${weightG}g × ${ratePct.toFixed(3)}%${capNote} × ${activeQty.toLocaleString()} pcs) = ${rawRequiredKg.toFixed(3)} kg`;
       }
 
       const requiredKg = Number(rawRequiredKg.toFixed(3));
@@ -1460,6 +1543,7 @@
       const ponds = getFilteredPonds();
       const firstPond = ponds[0];
       const firstMetrics = firstPond ? getPondCalculatedMetrics(firstPond) : null;
+      const firstAge = firstPond ? getEffectivePondAgeDays(firstPond) : 1;
       const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
 
       return `
@@ -1500,8 +1584,8 @@
                   <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstMetrics.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age</div>
-                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstPond.ageDays} <span class="text-xs font-semibold text-slate-500">Days (${firstPond.stage})</span></div>
+                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age (+1/day)</div>
+                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstAge} <span class="text-xs font-semibold text-slate-500">Days (${firstPond.stage})</span></div>
                 </div>
               ` : `<div class="col-span-2 text-xs text-slate-500">No ponds configured for this cycle.</div>`}
             </div>
@@ -1560,14 +1644,15 @@
       if (!pond || !card) return;
 
       const m = getPondCalculatedMetrics(pond);
+      const currentAge = getEffectivePondAgeDays(pond);
       card.innerHTML = `
         <div>
           <div class="text-[10px] font-extrabold uppercase text-emerald-700">Numbers of Udang</div>
           <div class="text-base font-extrabold text-slate-900 mt-0.5">${m.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
         </div>
         <div>
-          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age</div>
-          <div class="text-base font-extrabold text-slate-900 mt-0.5">${pond.ageDays} <span class="text-xs font-semibold text-slate-500">Days (${pond.stage})</span></div>
+          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age (+1/day)</div>
+          <div class="text-base font-extrabold text-slate-900 mt-0.5">${currentAge} <span class="text-xs font-semibold text-slate-500">Days (${pond.stage})</span></div>
         </div>
       `;
     }
@@ -1628,7 +1713,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 2: DAILY FEEDING (3 DECIMAL PLACES)
+    // USER TAB 2: DAILY FEEDING (3 DECIMAL PLACES + AUTO-AGE TABLE)
     // -------------------------------------------------------------------------
     function renderUserFeedingView() {
       const ponds = getFilteredPonds();
@@ -1644,7 +1729,7 @@
               <span class="text-xs font-semibold text-amber-100">${scopeName}</span>
             </div>
             <h2 class="text-lg font-extrabold mt-1.5">Daily Feeding</h2>
-            <p class="text-xs text-amber-50/90">Automated Nursery & Juvenile feed formula • 30% AM / 20% Noon / 50% PM</p>
+            <p class="text-xs text-amber-50/90">Auto-age Nursery & Juvenile feed formula • 30% AM / 20% Noon / 50% PM</p>
           </div>
 
           <form onsubmit="handleDailyFeedingSubmit(event)" class="p-5 space-y-4">
@@ -1682,6 +1767,7 @@
 
     function buildDailyFeedingPanelHTML(pond, calc) {
       const m = getPondCalculatedMetrics(pond);
+      const currentAge = getEffectivePondAgeDays(pond);
       const reqStr = calc.requiredKg.toFixed(3);
       const amStr = calc.split.morning.toFixed(3);
       const noonStr = calc.split.noon.toFixed(3);
@@ -1697,7 +1783,7 @@
             </div>
             <div class="border-x border-slate-200">
               <div class="text-[10px] font-bold uppercase text-slate-500">Stage & Age</div>
-              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${pond.stage} • ${pond.ageDays}d</div>
+              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${pond.stage} • ${currentAge}d</div>
             </div>
             <div>
               <div class="text-[10px] font-bold uppercase text-slate-500">Feed Code</div>
@@ -2225,7 +2311,6 @@
       const selectedPondId = document.getElementById('sum-select-pond')?.value || visiblePonds[0]?.id;
       const basePond = getPondById(selectedPondId) || visiblePonds[0];
 
-      // Allow selecting Pond No. first, then Cycle
       const uniquePondNumbers = [...new Set(appState.ponds.map(p => p.pondNo))];
       const selectedPondNo = document.getElementById('sum-select-pond-no')?.value || basePond?.pondNo || uniquePondNumbers[0] || '';
       const pondsMatchingNo = appState.ponds.filter(p => p.pondNo === selectedPondNo);
@@ -2234,6 +2319,7 @@
       const targetPond = pondsMatchingNo.find(p => p.cycleId === selectedCycleId) || pondsMatchingNo[0] || basePond;
       const metrics = targetPond ? getPondCalculatedMetrics(targetPond) : null;
       const cycle = targetPond ? getCycleById(targetPond.cycleId) : null;
+      const effectiveAge = targetPond ? getEffectivePondAgeDays(targetPond) : 1;
 
       return `
         <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-5 space-y-4">
@@ -2274,7 +2360,7 @@
               <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
                 <div class="text-[10px] font-extrabold uppercase text-emerald-700">Pond Status</div>
                 <div class="text-base font-extrabold text-slate-900 mt-0.5">${targetPond.status} • ${targetPond.stage}</div>
-                <div class="text-[11px] text-slate-600 mt-0.5">Age: ${targetPond.ageDays}d • Avg: ${targetPond.avgWeightG}g</div>
+                <div class="text-[11px] text-slate-600 mt-0.5">Age: ${effectiveAge}d • Avg: ${targetPond.avgWeightG}g</div>
               </div>
 
               <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200">
@@ -2340,13 +2426,14 @@
       if (!pond) return;
       const cycle = getCycleById(pond.cycleId);
       const m = getPondCalculatedMetrics(pond);
+      const effectiveAge = getEffectivePondAgeDays(pond);
 
       const text =
         `*UDANG GALAH POND SUMMARY*\n` +
         `Cycle: ${cycle.name}\n` +
         `Pond: *${pond.pondNo}* (${pond.stage} | ${pond.status})\n` +
         `Pond Size & Density: ${pond.sizeM2} m² (${m.densityPerM2.toFixed(1)} prawn/m²)\n` +
-        `Age / Avg Weight: ${pond.ageDays} days / ${pond.avgWeightG} g\n` +
+        `Age / Avg Weight: ${effectiveAge} days / ${pond.avgWeightG} g\n` +
         `Current Feeds Intake: *${m.totalFeedKg.toFixed(3)} kg*\n` +
         `Stocking Intake: ${m.intakeQty.toLocaleString()} pcs\n` +
         `Total Harvest: ${m.totalHarvestQty.toLocaleString()} pcs (${m.totalHarvestKg.toFixed(2)} kg)\n` +
@@ -2357,17 +2444,14 @@
     }
 
     function buildExecutiveReportHTML() {
-      // Keep execFilterCycle valid if cycles were deleted
       if (execFilterCycle !== 'ALL' && !appState.cycles.some(c => c.id === execFilterCycle)) {
         execFilterCycle = 'ALL';
       }
 
-      // Base ponds filtered by selected Cycle in Executive Report
       const cycleScopedPonds = appState.ponds.filter(p =>
         execFilterCycle === 'ALL' || p.cycleId === execFilterCycle
       );
 
-      // Unique Pond Numbers available within the selected Cycle scope
       const availablePondNos = [...new Set(cycleScopedPonds.map(p => p.pondNo))].sort((a, b) =>
         a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
       );
@@ -2376,19 +2460,17 @@
         execFilterPondNo = 'ALL';
       }
 
-      // Apply Pond No. filter
       const filteredPonds = cycleScopedPonds.filter(p =>
         execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo
       );
 
-      // Build enriched rows
       let rows = filteredPonds.map(pond => ({
         pond,
         cycle: getCycleById(pond.cycleId),
-        metrics: getPondCalculatedMetrics(pond)
+        metrics: getPondCalculatedMetrics(pond),
+        effectiveAge: getEffectivePondAgeDays(pond)
       }));
 
-      // Apply selected sort order
       rows.sort((a, b) => {
         if (execSortBy === 'pond_az') {
           return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
@@ -2405,7 +2487,6 @@
         if (execSortBy === 'balance_desc') {
           return b.metrics.balanceQty - a.metrics.balanceQty;
         }
-        // Default: 'cycle_pond'
         const cycCmp = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true, sensitivity: 'base' });
         if (cycCmp !== 0) return cycCmp;
         return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
@@ -2508,7 +2589,7 @@
               <tbody class="divide-y divide-slate-200">
                 ${rows.length === 0 ? `
                   <tr><td colspan="7" class="p-6 text-center text-slate-400">No ponds match selected Cycle & Pond filter.</td></tr>
-                ` : rows.map(({ pond, cycle, metrics }) => `
+                ` : rows.map(({ pond, cycle, metrics, effectiveAge }) => `
                   <tr onclick="openPondHarvestDetailsModal('${pond.id}')"
                     class="cursor-pointer hover:bg-cyan-50/70 active:bg-cyan-100/70 transition group"
                     title="Tap to view ${pond.pondNo} Harvest Details">
@@ -2518,7 +2599,7 @@
                     </td>
                     <td class="p-2.5">
                       <div class="font-extrabold text-emerald-800 group-hover:text-cyan-800 underline decoration-dotted underline-offset-2">${pond.pondNo}</div>
-                      <div class="text-[10px] text-slate-500">${pond.stage} • ${pond.ageDays}d</div>
+                      <div class="text-[10px] text-slate-500">${pond.stage} • ${effectiveAge}d</div>
                     </td>
                     <td class="p-2.5 text-right font-semibold">${metrics.intakeQty.toLocaleString()}</td>
                     <td class="p-2.5 text-right font-bold text-amber-700">${metrics.totalFeedKg.toFixed(3)}</td>
@@ -2567,6 +2648,7 @@
 
       const cycle = getCycleById(pond.cycleId);
       const metrics = getPondCalculatedMetrics(pond);
+      const effectiveAge = getEffectivePondAgeDays(pond);
       const harvestLogs = appState.logs
         .filter(l => l.type === 'harvest' && l.pondId === pond.id)
         .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -2587,7 +2669,7 @@
                 <h3 class="text-base font-extrabold text-slate-900">${pond.pondNo} — Harvest Details</h3>
                 <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">${cycle.name}</span>
               </div>
-              <p class="text-[11px] text-slate-500">${pond.stage} • Age: ${pond.ageDays} Days • Size: ${pond.sizeM2} m²</p>
+              <p class="text-[11px] text-slate-500">${pond.stage} • Age: ${effectiveAge} Days • Size: ${pond.sizeM2} m²</p>
             </div>
           </div>
           <button onclick="closeModal('harvest-details-modal')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
@@ -2710,6 +2792,7 @@
       if (!pond) return;
       const cycle = getCycleById(pond.cycleId);
       const m = getPondCalculatedMetrics(pond);
+      const effectiveAge = getEffectivePondAgeDays(pond);
       const harvestLogs = appState.logs
         .filter(l => l.type === 'harvest' && l.pondId === pond.id)
         .sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -2717,7 +2800,7 @@
       let msg =
         `*UDANG GALAH HARVEST DETAILS*\n` +
         `Cycle: ${cycle.name}\n` +
-        `Pond: *${pond.pondNo}* (${pond.stage} • ${pond.ageDays}d)\n` +
+        `Pond: *${pond.pondNo}* (${pond.stage} • ${effectiveAge}d)\n` +
         `Intake Qty: ${m.intakeQty.toLocaleString()} pcs\n` +
         `Total Harvest: *${m.totalHarvestKg.toFixed(2)} kg* (${m.totalHarvestQty.toLocaleString()} pcs)\n` +
         `Survive %: *${m.harvestSurvivalPct.toFixed(1)}%*\n` +
@@ -3240,7 +3323,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // ADMIN TAB 2: MANAGE PONDS (STAGE, SIZE M2, DENSITY, AGE, AVG WEIGHT)
+    // ADMIN TAB 2: MANAGE PONDS (INTAKE QTY BEFORE AUTO-DENSITY, AUTO-AGE +1/DAY)
     // -------------------------------------------------------------------------
     function renderAdminPondsView() {
       const visiblePonds = getFilteredPonds();
@@ -3277,7 +3360,7 @@
                   </select>
                 </div>
                 <div>
-                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Prawn Age (Days)</label>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Prawn Age (Days • +1/day)</label>
                   <input type="number" min="1" id="adm-new-pond-age" value="1" required
                     class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
                 </div>
@@ -3311,64 +3394,67 @@
           <!-- Existing Ponds List (Inline Editable) -->
           <div class="space-y-2.5">
             <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 px-1">Edit Ponds (${visiblePonds.length})</h3>
-            ${visiblePonds.map(p => `
-              <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-2">
-                    <span class="text-sm font-extrabold text-slate-900">${p.pondNo}</span>
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                      p.stage === 'Nursery' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
-                    }">${p.stage}</span>
+            ${visiblePonds.map(p => {
+              const effectiveAge = getEffectivePondAgeDays(p);
+              return `
+                <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-extrabold text-slate-900">${p.pondNo}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        p.stage === 'Nursery' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                      }">${p.stage}</span>
+                    </div>
+                    <button onclick="adminDeletePond('${p.id}')" class="text-xs text-rose-600 font-bold hover:underline">
+                      Delete Pond
+                    </button>
                   </div>
-                  <button onclick="adminDeletePond('${p.id}')" class="text-xs text-rose-600 font-bold hover:underline">
-                    Delete Pond
-                  </button>
-                </div>
 
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Cycle</label>
-                    <select onchange="adminUpdatePondProp('${p.id}', 'cycleId', this.value)"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
-                      ${appState.cycles.map(c => `<option value="${c.id}" ${p.cycleId === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Stage</label>
-                    <select onchange="adminUpdatePondProp('${p.id}', 'stage', this.value)"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
-                      <option value="Nursery" ${p.stage === 'Nursery' ? 'selected' : ''}>Nursery</option>
-                      <option value="Grow" ${p.stage === 'Grow' ? 'selected' : ''}>Grow</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Prawn Age (Days)</label>
-                    <input type="number" min="1" value="${p.ageDays}" onchange="adminUpdatePondProp('${p.id}', 'ageDays', Number(this.value))"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Pond Size (m²)</label>
-                    <input type="number" min="1" value="${p.sizeM2}" onchange="adminUpdatePondDimensions('${p.id}', 'sizeM2', Number(this.value))"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Intake Qty (pcs)</label>
-                    <input type="number" min="1" value="${p.intakeQty}" onchange="adminUpdatePondDimensions('${p.id}', 'intakeQty', Number(this.value))"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-500">Density (prawn/m²)</label>
-                    <input type="number" step="0.01" min="0.01" value="${Number(p.densityPerM2).toFixed(2)}" readonly
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs font-extrabold text-emerald-900" />
-                  </div>
-                  <div class="col-span-2 sm:col-span-3">
-                    <label class="block text-[10px] font-bold text-slate-500">Avg Weight (g)</label>
-                    <input type="number" step="0.01" min="0.01" value="${p.avgWeightG}" onchange="adminUpdatePondProp('${p.id}', 'avgWeightG', Number(this.value))"
-                      class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50" />
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Cycle</label>
+                      <select onchange="adminUpdatePondProp('${p.id}', 'cycleId', this.value)"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                        ${appState.cycles.map(c => `<option value="${c.id}" ${p.cycleId === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Stage</label>
+                      <select onchange="adminUpdatePondProp('${p.id}', 'stage', this.value)"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                        <option value="Nursery" ${p.stage === 'Nursery' ? 'selected' : ''}>Nursery</option>
+                        <option value="Grow" ${p.stage === 'Grow' ? 'selected' : ''}>Grow</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Prawn Age (Days • +1/day)</label>
+                      <input type="number" min="1" value="${effectiveAge}" onchange="adminUpdatePondAge('${p.id}', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Pond Size (m²)</label>
+                      <input type="number" min="1" value="${p.sizeM2}" onchange="adminUpdatePondDimensions('${p.id}', 'sizeM2', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Intake Qty (pcs)</label>
+                      <input type="number" min="1" value="${p.intakeQty}" onchange="adminUpdatePondDimensions('${p.id}', 'intakeQty', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Density (prawn/m²)</label>
+                      <input type="number" step="0.01" min="0.01" value="${Number(p.densityPerM2).toFixed(2)}" readonly
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs font-extrabold text-emerald-900" />
+                    </div>
+                    <div class="col-span-2 sm:col-span-3">
+                      <label class="block text-[10px] font-bold text-slate-500">Avg Weight (g)</label>
+                      <input type="number" step="0.01" min="0.01" value="${p.avgWeightG}" onchange="adminUpdatePondProp('${p.id}', 'avgWeightG', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50" />
+                    </div>
                   </div>
                 </div>
-              </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         </div>
       `;
@@ -3388,7 +3474,7 @@
       const pondNo = document.getElementById('adm-new-pond-no').value.trim();
       const stage = document.getElementById('adm-new-pond-stage').value;
       const cycleId = document.getElementById('adm-new-pond-cycle').value;
-      const ageDays = parseInt(document.getElementById('adm-new-pond-age').value, 10) || 1;
+      const ageDays = Math.max(1, parseInt(document.getElementById('adm-new-pond-age').value, 10) || 1);
       const sizeM2 = parseFloat(document.getElementById('adm-new-pond-size').value) || 500;
       const intakeQty = parseInt(document.getElementById('adm-new-pond-intake').value, 10) || 50000;
       const densityPerM2 = sizeM2 > 0 ? Number((intakeQty / sizeM2).toFixed(2)) : 0;
@@ -3402,6 +3488,7 @@
         densityPerM2,
         intakeQty,
         ageDays,
+        ageBaseDate: todayDateISO(),
         avgWeightG: stage === 'Nursery' ? getNurseryFormulaParams(ageDays).avgWeightG : 5.0,
         customDailyFeedKg: null,
         status: 'Active'
@@ -3417,6 +3504,16 @@
       if (!pond) return;
       pond[field] = value;
       showToast(`Updated ${pond.pondNo} (${field})`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function adminUpdatePondAge(pondId, newAge) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      pond.ageDays = Math.max(1, Number(newAge) || 1);
+      pond.ageBaseDate = todayDateISO();
+      showToast(`Updated ${pond.pondNo} Age to Day ${pond.ageDays}`, 'success');
       renderEntireApp();
       await pushToDropbox(false);
     }
@@ -3477,17 +3574,18 @@
           <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
             <div>
               <h3 class="text-sm font-extrabold text-slate-900">Daily Required Feed Per Pond (kg)</h3>
-              <p class="text-[11px] text-slate-500">Leave blank for automated Nursery/Juvenile formula, or set exact 3-decimal override</p>
+              <p class="text-[11px] text-slate-500">Leave blank for automated Nursery/Juvenile formula (auto +1 day age), or set exact 3-decimal override</p>
             </div>
 
             <div class="space-y-2.5">
               ${visiblePonds.map(p => {
                 const calc = calculatePondDailyFeed(p);
+                const effectiveAge = getEffectivePondAgeDays(p);
                 return `
                   <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <div class="text-xs font-extrabold text-slate-900">
-                        ${p.pondNo} <span class="text-slate-500 font-semibold">(${p.stage}, Day ${p.ageDays} • ${getCycleById(p.cycleId).name})</span>
+                        ${p.pondNo} <span class="text-slate-500 font-semibold">(${p.stage}, Day ${effectiveAge} • ${getCycleById(p.cycleId).name})</span>
                       </div>
                       <div class="text-[11px] text-emerald-700 font-semibold mt-0.5">${calc.formulaExplanation}</div>
                     </div>
@@ -3509,7 +3607,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
               <h4 class="text-xs font-extrabold text-slate-900">Nursery (PL) Ratio Table</h4>
-              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = Ratio × PL Qty</p>
+              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = Ratio × PL Qty • Continues increasing past Day 50 (+0.040 / 10d)</p>
               <table class="w-full text-xs border-collapse">
                 <thead>
                   <tr class="bg-slate-100 text-[10px] uppercase text-slate-600">
@@ -3526,13 +3624,18 @@
                       <td class="p-1.5 border border-slate-200 font-extrabold text-amber-700">${r.ratio.toFixed(3)}</td>
                     </tr>
                   `).join('')}
+                  <tr class="bg-amber-50/70">
+                    <td class="p-1.5 border border-slate-200 font-bold text-amber-900">Day 60+</td>
+                    <td class="p-1.5 border border-slate-200 text-amber-900">2.5g+</td>
+                    <td class="p-1.5 border border-slate-200 font-extrabold text-amber-800">0.160+ (↑)</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
 
             <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
               <h4 class="text-xs font-extrabold text-slate-900">Juvenile (Big Udang) Feed Rate</h4>
-              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = (Weight × Rate %) × Qty</p>
+              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = (Weight × Rate %) × Qty • Remains 1.000% after Day 35 / 35g</p>
               <table class="w-full text-xs border-collapse">
                 <thead>
                   <tr class="bg-slate-100 text-[10px] uppercase text-slate-600">
@@ -3547,6 +3650,10 @@
                       <td class="p-1.5 border border-slate-200 font-extrabold text-emerald-700">${r.ratePct.toFixed(3)}%</td>
                     </tr>
                   `).join('')}
+                  <tr class="bg-emerald-50/70">
+                    <td class="p-1.5 border border-slate-200 font-bold text-emerald-900">Day 35+ / 35g+</td>
+                    <td class="p-1.5 border border-slate-200 font-extrabold text-emerald-800">1.000% (Fixed)</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -3637,10 +3744,11 @@
                     ${pondsList.map(p => {
                       const c = getCycleById(p.cycleId);
                       const m = getPondCalculatedMetrics(p);
+                      const effectiveAge = getEffectivePondAgeDays(p);
                       return `
                         <tr>
                           <td class="p-2 border border-slate-300 font-semibold">${c.name}</td>
-                          <td class="p-2 border border-slate-300 font-bold">${p.pondNo} (${p.stage}, ${p.ageDays}d)</td>
+                          <td class="p-2 border border-slate-300 font-bold">${p.pondNo} (${p.stage}, ${effectiveAge}d)</td>
                           <td class="p-2 border border-slate-300 text-right">${p.sizeM2} m² (${m.densityPerM2.toFixed(1)}/m²)</td>
                           <td class="p-2 border border-slate-300 text-right">${m.intakeQty.toLocaleString()}</td>
                           <td class="p-2 border border-slate-300 text-right font-bold">${m.totalFeedKg.toFixed(3)}</td>
@@ -3696,15 +3804,25 @@
 
     window.addEventListener('DOMContentLoaded', async () => {
       checkUrlDeviceSyncHydration();
+      const progressedOnBoot = applyDailyAgeProgression(appState);
+      if (progressedOnBoot) {
+        saveLocalFarmState(true);
+      }
+
       updateRoleHeaderBadge();
       renderEntireApp();
 
       if (hasDropboxConfigured()) {
         await pullFromDropbox(false);
+        if (progressedOnBoot) {
+          await pushToDropbox(false);
+        }
       } else {
         setSyncBadge('local', 'Local');
       }
+
       startBackgroundPolling();
+      startMidnightAgeWatcher();
     });
   </script>
 </body>
