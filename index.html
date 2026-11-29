@@ -1249,12 +1249,21 @@
       const intakeQty = Number(pond.intakeQty) || 0;
       const balanceQty = Math.max(0, intakeQty - totalHarvestQty);
       const survivalPct = intakeQty > 0 ? ((totalHarvestQty / intakeQty) * 100) : 0;
+      const effectiveAge = getEffectivePondAgeDays(pond);
 
-      // Latest sampling avgWeightG if recorded
-      const samplingLogs = pondLogs
-        .filter(l => l.type === 'sampling')
-        .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-      const latestAvgWeightG = samplingLogs.length > 0 ? Number(samplingLogs[0].avgWeightG) : Number(pond.avgWeightG || 1.0);
+      // For Nursery ponds, derive Average Weight from the Nursery feed table by Age;
+      // for Grow ponds, use the latest sampling avgWeightG if recorded.
+      let latestAvgWeightG = Number(pond.avgWeightG || 1.0);
+      if (pond.stage === 'Nursery') {
+        latestAvgWeightG = getNurseryFormulaParams(effectiveAge).avgWeightG;
+      } else {
+        const samplingLogs = pondLogs
+          .filter(l => l.type === 'sampling')
+          .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+        if (samplingLogs.length > 0) {
+          latestAvgWeightG = Number(samplingLogs[0].avgWeightG);
+        }
+      }
 
       return {
         intakeQty,
@@ -1273,7 +1282,10 @@
       const metrics = getPondLiveMetrics(pond);
       const activeQty = metrics.balanceQty > 0 ? metrics.balanceQty : (Number(pond.intakeQty) || 0);
       const age = getEffectivePondAgeDays(pond);
-      const weightG = metrics.latestAvgWeightG || Number(pond.avgWeightG) || 1.0;
+      const nurseryParams = pond.stage === 'Nursery' ? getNurseryFormulaParams(age) : null;
+      const weightG = pond.stage === 'Nursery'
+        ? nurseryParams.avgWeightG
+        : (metrics.latestAvgWeightG || Number(pond.avgWeightG) || 1.0);
 
       let rawRequiredKg = 0;
       let formulaExplanation = '';
@@ -1282,7 +1294,7 @@
       let baseFormulaKg = 0;
       let baseExplanation = '';
       if (pond.stage === 'Nursery') {
-        const { avgWeightG, ratio } = getNurseryFormulaParams(age);
+        const { avgWeightG, ratio } = nurseryParams;
         const product = ratio * activeQty;
         baseFormulaKg = product > 500 ? (product / 1000) : product;
         baseExplanation = `Nursery PL Formula (Day ${age}, ~${avgWeightG}g): Ratio ${ratio.toFixed(3)} × ${activeQty.toLocaleString()} PL`;
@@ -1601,9 +1613,10 @@
     // 9. USER TAB 1: WEIGHT SAMPLING (3 DECIMAL SUPPORT)
     // =========================================================================
     function renderUserSamplingView(container) {
-      const visiblePonds = getVisiblePonds();
+      // Exclude Nursery ponds from Weight Sampling selector (Grow ponds only)
+      const visiblePonds = getVisiblePonds().filter(p => p.stage !== 'Nursery');
       if (visiblePonds.length === 0) {
-        container.innerHTML = renderEmptyPondsNotice('No ponds found in the selected cycle. Switch to Admin or select "All Cycles".');
+        container.innerHTML = renderEmptyPondsNotice('No Grow ponds available for Weight Sampling in the selected cycle. Nursery ponds use automatic age-based weights.');
         return;
       }
 
@@ -2637,13 +2650,20 @@ ${bakulLines}
           </div>
 
           <!-- Status Banner -->
-          <div class="p-4 rounded-2xl bg-gradient-to-r from-emerald-900 to-teal-800 text-white flex items-center justify-between">
-            <div>
+          <div class="p-4 rounded-2xl bg-gradient-to-r from-emerald-900 to-teal-800 text-white flex items-center justify-between gap-3">
+            <div class="space-y-1.5">
               <div class="text-[10px] font-bold uppercase text-emerald-200">${cycle.name} • ${selectedPondObj.stage} Stage</div>
-              <div class="text-lg font-extrabold mt-0.5">${selectedPondObj.pondNo} — ${selectedPondObj.status}</div>
-              <div class="text-[11px] text-emerald-100 mt-0.5">Age: Day ${effectiveAge} • Avg Wt: ${metrics.latestAvgWeightG.toFixed(2)}g</div>
+              <div class="text-lg font-extrabold">${selectedPondObj.pondNo} — ${selectedPondObj.status}</div>
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                <span class="px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-sm sm:text-base font-extrabold text-white tracking-tight">
+                  Age: Day ${effectiveAge}
+                </span>
+                <span class="px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-300/30 text-sm sm:text-base font-extrabold text-amber-300 tracking-tight">
+                  Avg Wt: ${metrics.latestAvgWeightG.toFixed(2)}g
+                </span>
+              </div>
             </div>
-            <div class="text-right">
+            <div class="text-right shrink-0">
               <div class="text-[10px] font-bold uppercase text-amber-200">Pond Density</div>
               <div class="text-base font-extrabold text-amber-300">${Number(selectedPondObj.densityPerM2).toFixed(2)} / m²</div>
               <div class="text-[10px] text-emerald-200">${selectedPondObj.sizeM2} m²</div>
