@@ -209,7 +209,7 @@
         </button>
       </div>
 
-      <!-- Admin Password Input Box (Never displays default password hint) -->
+      <!-- Admin Password Input Box -->
       <div id="admin-password-drawer" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
         <label for="admin-pass-input" class="block text-xs font-extrabold text-amber-950">
           <i class="fa-solid fa-lock mr-1 text-amber-700"></i> Enter Admin Password
@@ -429,7 +429,7 @@
       return Math.max(0, elapsed);
     }
 
-    // Start with clean empty arrays so a fresh publish/device NEVER pushes dummy data over remote cloud records
+    // Clean initial state so a fresh device never overwrites remote cloud data
     const CLEAN_EMPTY_FARM_STATE = {
       meta: {
         lastUpdated: new Date(0).toISOString(),
@@ -502,11 +502,6 @@
     // =========================================================================
     // 3. STATE PERSISTENCE, SCHEMA MIGRATION & AUTO DAILY PRAWN AGE ENGINE
     // =========================================================================
-    /**
-     * Computes the pond's current effective age in days from its anchor date
-     * (ageUpdatedDate / ageBaseDate) and baseAgeDays so every new calendar day
-     * automatically adds +1 day across all User and Admin views.
-     */
     function getEffectivePondAgeDays(pond) {
       if (!pond) return 1;
       const baseAge = Math.max(1, Number(pond.baseAgeDays ?? pond.ageDays) || 1);
@@ -515,10 +510,6 @@
       return baseAge + elapsedDays;
     }
 
-    /**
-     * Preserves the anchor date (ageUpdatedDate / ageBaseDate) and baseAgeDays
-     * while refreshing pond.ageDays to today's effective age (+1 per elapsed day).
-     */
     function applyDailyAgeProgression(stateObj) {
       if (!stateObj || !Array.isArray(stateObj.ponds)) return false;
       const today = todayDateISO();
@@ -553,7 +544,6 @@
       const base = JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
       if (!raw || typeof raw !== 'object') return base;
 
-      // Support legacy raw.cycles or derive cycles if older records referenced cycleId
       const rawCycles = Array.isArray(raw.cycles) ? raw.cycles : [];
       const cycles = rawCycles.map((c, i) => ({
         id: c.id || `CYC-${Date.now()}-${i}`,
@@ -563,7 +553,6 @@
         notes: c.notes || ''
       }));
 
-      // Flatten legacy houses/farms/ponds structures cleanly without losing records
       let extractedPonds = Array.isArray(raw.ponds) ? [...raw.ponds] : [];
       if (extractedPonds.length === 0 && Array.isArray(raw.houses)) {
         raw.houses.forEach(h => {
@@ -576,7 +565,6 @@
         });
       }
 
-      // Ensure every pond's cycleId resolves to a valid cycle entry
       extractedPonds.forEach((p, idx) => {
         if (p.cycleId && !cycles.some(c => c.id === p.cycleId)) {
           cycles.push({
@@ -673,10 +661,6 @@
              (Array.isArray(stateObj.logs) && stateObj.logs.length > 0);
     }
 
-    /**
-     * Non-destructive merge between local and remote Dropbox state:
-     * Never wipes out remote records when local state is empty after a publish.
-     */
     function mergeFarmStatesNonDestructive(localState, remoteState) {
       const localNorm = migrateAndNormalizeState(localState);
       const remoteNorm = migrateAndNormalizeState(remoteState);
@@ -689,17 +673,14 @@
       const newer = remoteTs >= localTs ? remoteNorm : localNorm;
       const older = remoteTs >= localTs ? localNorm : remoteNorm;
 
-      // Union cycles by ID
       const cycleMap = new Map();
       older.cycles.forEach(c => cycleMap.set(c.id, c));
       newer.cycles.forEach(c => cycleMap.set(c.id, c));
 
-      // Union ponds by ID
       const pondMap = new Map();
       older.ponds.forEach(p => pondMap.set(p.id, p));
       newer.ponds.forEach(p => pondMap.set(p.id, p));
 
-      // Union logs by ID
       const logMap = new Map();
       older.logs.forEach(l => logMap.set(l.id, l));
       newer.logs.forEach(l => logMap.set(l.id, l));
@@ -767,7 +748,6 @@
         console.warn('Error reading stored Dropbox credentials:', e);
       }
 
-      // Check URL hash or query param for 1-Tap New Device Sync Link (?sync=... or #sync=...)
       try {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const searchParams = new URLSearchParams(window.location.search);
@@ -828,10 +808,6 @@
       }
     }
 
-    /**
-     * Exchanges Permanent Refresh Token for a fresh Access Token.
-     * Supports BOTH PKCE (client_id only) and standard OAuth2 (client_id + client_secret).
-     */
     async function getValidDropboxAccessToken(forceRefresh = false) {
       const now = Date.now();
       if (!forceRefresh && dbxCreds.accessToken && dbxCreds.accessTokenExpiresAt > now + 60000) {
@@ -875,10 +851,6 @@
       throw new Error('Dropbox credentials not configured.');
     }
 
-    /**
-     * Downloads remote JSON from Dropbox Content API v2 (/data/selat_data.json,
-     * with automatic fallback probe to /selat_data.json if needed) and hydrates safely.
-     */
     async function pullFromDropbox(manualTrigger = false) {
       if (!hasDropboxConfigured()) {
         hasHydratedFromCloud = true;
@@ -910,7 +882,6 @@
           response = await tryDownloadPath(activeDropboxPath, token);
         }
 
-        // If /data/selat_data.json returns 409 not_found, also check /selat_data.json before concluding file is new
         if (response.status === 409 && activeDropboxPath === DROPBOX_PRIMARY_PATH) {
           const fallbackResp = await tryDownloadPath(DROPBOX_FALLBACK_PATH, token);
           if (fallbackResp.ok) {
@@ -920,7 +891,6 @@
         }
 
         if (response.status === 409) {
-          // Remote file does not exist yet on Dropbox
           hasHydratedFromCloud = true;
           isSyncBusy = false;
           if (hasMeaningfulFarmData(appState)) {
@@ -948,7 +918,6 @@
         const remoteText = await response.text();
         const remoteJson = JSON.parse(remoteText);
 
-        // Non-destructively hydrate & merge remote cloud database with any unsynced local state
         const mergedState = mergeFarmStatesNonDestructive(appState, remoteJson);
         appState = mergedState;
         hasHydratedFromCloud = true;
@@ -969,11 +938,6 @@
       }
     }
 
-    /**
-     * Uploads farm state to /data/selat_data.json on Dropbox Content API v2.
-     * Protected by hasHydratedFromCloud so an unhydrated fresh session never
-     * overwrites existing cloud records.
-     */
     async function pushToDropbox(manualTrigger = false, allowInitialWrite = false) {
       saveLocalFarmState(true);
 
@@ -983,7 +947,6 @@
       }
 
       if (!hasHydratedFromCloud && !allowInitialWrite) {
-        // Hydrate from cloud first before pushing local changes
         await pullFromDropbox(false);
         if (!hasHydratedFromCloud) return false;
       }
@@ -1043,9 +1006,6 @@
       }
     }
 
-    /**
-     * Non-destructive background polling every 25 seconds after initial cloud hydration.
-     */
     async function pollDropboxMetadata() {
       if (!hasDropboxConfigured() || !hasHydratedFromCloud || isSyncBusy) return;
       try {
@@ -1153,12 +1113,6 @@
     // =========================================================================
     // 5. FEEDING & FARM METRICS FORMULAS (3 DECIMAL PRECISION)
     // =========================================================================
-    /**
-     * Nursery (PL) Formula:
-     * Day 1: 0.05g (0.010), Day 10: 0.10g (0.010), Day 20: 0.50g (0.040),
-     * Day 30: 1.00g (0.060), Day 40: 1.50g (0.080), Day 50: 2.00g (0.120),
-     * and continues increasing past Day 50 (+0.50g & +0.040 ratio per 10 days).
-     */
     function getNurseryFormulaParams(ageDays) {
       const d = Math.max(1, Number(ageDays) || 1);
       if (d <= 10) return { avgWeightG: d === 1 ? 0.05 : 0.10, ratio: 0.010 };
@@ -1190,7 +1144,6 @@
           ratio: Number((0.080 + t * 0.040).toFixed(4))
         };
       }
-      // Continues increasing past Day 50 (+0.50g & +0.040 ratio per 10 days)
       const extraSteps = (d - 50) / 10;
       return {
         avgWeightG: Number((2.00 + extraSteps * 0.50).toFixed(2)),
@@ -1198,11 +1151,6 @@
       };
     }
 
-    /**
-     * Juvenile (Big Udang) Feed Rate % Formula:
-     * 2g = 6.000%, 10g = 4.788%, 20g = 3.273%, 30g = 1.758%, 35g+ = 1.000% (Fixed).
-     * Note: 1.000% cap is strictly based on prawn average weight (35g+), NOT age in days.
-     */
     function getJuvenileFeedRatePct(avgWeightG) {
       const w = Math.max(0.1, Number(avgWeightG) || 2);
       if (w >= 35) return 1.000;
@@ -1251,8 +1199,6 @@
       const survivalPct = intakeQty > 0 ? ((totalHarvestQty / intakeQty) * 100) : 0;
       const effectiveAge = getEffectivePondAgeDays(pond);
 
-      // For Nursery ponds, derive Average Weight from the Nursery feed table by Age;
-      // for Grow ponds, use the latest sampling avgWeightG if recorded.
       let latestAvgWeightG = Number(pond.avgWeightG || 1.0);
       if (pond.stage === 'Nursery') {
         latestAvgWeightG = getNurseryFormulaParams(effectiveAge).avgWeightG;
@@ -1290,7 +1236,6 @@
       let rawRequiredKg = 0;
       let formulaExplanation = '';
 
-      // Base formula calculation (Nursery PL or Juvenile Big Udang)
       let baseFormulaKg = 0;
       let baseExplanation = '';
       if (pond.stage === 'Nursery') {
@@ -1610,10 +1555,9 @@
     }
 
     // =========================================================================
-    // 9. USER TAB 1: WEIGHT SAMPLING (3 DECIMAL SUPPORT)
+    // 9. USER TAB 1: WEIGHT SAMPLING (GROW PONDS ONLY, 3 DECIMAL SUPPORT)
     // =========================================================================
     function renderUserSamplingView(container) {
-      // Exclude Nursery ponds from Weight Sampling selector (Grow ponds only)
       const visiblePonds = getVisiblePonds().filter(p => p.stage !== 'Nursery');
       if (visiblePonds.length === 0) {
         container.innerHTML = renderEmptyPondsNotice('No Grow ponds available for Weight Sampling in the selected cycle. Nursery ponds use automatic age-based weights.');
@@ -2185,7 +2129,7 @@
     }
 
     // =========================================================================
-    // 12. USER TAB 4: SALES (LORRY + MULTI-BAKUL + SUBMIT & WHATSAPP SHARE)
+    // 12. USER TAB 4: SALES (LORRY + MULTI-BAKUL + PRINT/PDF + WHATSAPP + LOGS)
     // =========================================================================
     function renderUserSalesView(container) {
       if (!Array.isArray(salesBakulWeights) || salesBakulWeights.length === 0) {
@@ -2483,7 +2427,6 @@
 
       setTimeout(() => {
         window.print();
-        // Fallback cleanup for mobile browsers that do not fire afterprint reliably
         setTimeout(cleanupPrint, 1500);
       }, 150);
     }
@@ -2726,7 +2669,6 @@ ${bakulLines}
         execFilterPondNo = 'ALL';
       }
 
-      // Build rows from ponds matching Executive Report Cycle & Pond No filters
       let rows = appState.ponds
         .filter(p => execFilterCycle === 'ALL' || p.cycleId === execFilterCycle)
         .filter(p => execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo)
@@ -2737,14 +2679,12 @@ ${bakulLines}
           return { pond: p, cycle, metrics, effectiveAge };
         });
 
-      // Sort rows according to selected sort option
       rows.sort((a, b) => {
         if (execSortBy === 'pond_asc') return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true });
         if (execSortBy === 'harvest_desc') return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
         if (execSortBy === 'feeds_desc') return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
         if (execSortBy === 'intake_desc') return b.metrics.intakeQty - a.metrics.intakeQty;
         if (execSortBy === 'balance_desc') return b.metrics.balanceQty - a.metrics.balanceQty;
-        // Default: cycle_pond
         const cmpCycle = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true });
         if (cmpCycle !== 0) return cmpCycle;
         return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true });
@@ -3996,7 +3936,6 @@ ${bodyLines || 'No pond records.'}`;
 
       renderAllUI();
 
-      // Hydrate from Dropbox first on boot before enabling background polling
       if (hasDropboxConfigured()) {
         await pullFromDropbox(false);
         if (advancedOnBoot && hasHydratedFromCloud) {
@@ -4007,11 +3946,9 @@ ${bodyLines || 'No pond records.'}`;
         updateSyncStatusUI('local', 'Local', 'Not Connected (Local Storage Active)');
       }
 
-      // Non-destructive background polling every 25s
       if (backgroundPollTimer) clearInterval(backgroundPollTimer);
       backgroundPollTimer = setInterval(pollDropboxMetadata, 25000);
 
-      // Automatic midnight calendar rollover check (+1 day age progression)
       let lastCheckedDate = todayDateISO();
       if (midnightAgeTimer) clearInterval(midnightAgeTimer);
       midnightAgeTimer = setInterval(async () => {
