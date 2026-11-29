@@ -489,6 +489,11 @@
     // =========================================================================
     // 3. STATE PERSISTENCE, SCHEMA MIGRATION & AUTO DAILY PRAWN AGE ENGINE
     // =========================================================================
+    /**
+     * Computes the pond's current effective age in days from its anchor date
+     * (ageUpdatedDate / ageBaseDate) and baseAgeDays so every new calendar day
+     * automatically adds +1 day across all User and Admin views.
+     */
     function getEffectivePondAgeDays(pond) {
       if (!pond) return 1;
       const baseAge = Math.max(1, Number(pond.baseAgeDays ?? pond.ageDays) || 1);
@@ -498,8 +503,8 @@
     }
 
     /**
-     * Advances stored pond age +1 per elapsed calendar day and updates ageUpdatedDate
-     * so age & daily required feed remain synchronized across sessions and Dropbox sync.
+     * Preserves the anchor date (ageUpdatedDate / ageBaseDate) and baseAgeDays
+     * while refreshing pond.ageDays to today's effective age (+1 per elapsed day).
      */
     function applyDailyAgeProgression(stateObj) {
       if (!stateObj || !Array.isArray(stateObj.ponds)) return false;
@@ -517,19 +522,14 @@
           didAdvance = true;
         } else {
           const elapsed = diffCalendarDays(anchor, today);
-          if (elapsed > 0) {
-            const updatedAge = baseAge + elapsed;
-            p.baseAgeDays = updatedAge;
-            p.ageDays = updatedAge;
-            p.ageUpdatedDate = today;
-            p.ageBaseDate = today;
+          const effectiveAge = baseAge + elapsed;
+          if (p.ageDays !== effectiveAge || p.baseAgeDays !== baseAge || p.ageUpdatedDate !== anchor) {
             didAdvance = true;
-          } else {
-            p.baseAgeDays = baseAge;
-            p.ageDays = baseAge;
-            p.ageUpdatedDate = anchor;
-            p.ageBaseDate = anchor;
           }
+          p.baseAgeDays = baseAge;
+          p.ageDays = effectiveAge;
+          p.ageUpdatedDate = anchor;
+          p.ageBaseDate = anchor;
         }
       });
 
@@ -592,9 +592,9 @@
         const densityPerM2 = Number(p.densityPerM2) || 25;
         const intakeQty = Number(p.intakeQty) || Math.round(sizeM2 * densityPerM2);
         const anchorDate = p.ageUpdatedDate || p.ageBaseDate || today;
-        const rawAge = Number(p.baseAgeDays ?? p.ageDays) || 1;
+        const baseAge = Math.max(1, Number(p.baseAgeDays ?? p.ageDays) || 1);
         const elapsed = diffCalendarDays(anchorDate, today);
-        const currentAgeDays = Math.max(1, rawAge + elapsed);
+        const currentAgeDays = baseAge + elapsed;
 
         return {
           id: p.id || `PND-${Date.now()}-${idx}`,
@@ -604,10 +604,10 @@
           sizeM2,
           densityPerM2,
           intakeQty,
-          baseAgeDays: currentAgeDays,
+          baseAgeDays: baseAge,
           ageDays: currentAgeDays,
-          ageUpdatedDate: today,
-          ageBaseDate: today,
+          ageUpdatedDate: anchorDate,
+          ageBaseDate: anchorDate,
           avgWeightG: Number(p.avgWeightG) || 1.0,
           customDailyFeedKg: (p.customDailyFeedKg !== null && p.customDailyFeedKg !== '' && !isNaN(Number(p.customDailyFeedKg)))
             ? Number(p.customDailyFeedKg)
@@ -1600,103 +1600,123 @@
       }
     }
 
+    function buildPondSelectOptions(selectedId) {
+      const ponds = getFilteredPonds();
+      if (ponds.length === 0) {
+        return '<option value="">No ponds in active cycle filter</option>';
+      }
+      return ponds.map(p => {
+        const c = getCycleById(p.cycleId);
+        const age = getEffectivePondAgeDays(p);
+        return `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage}, Day ${age})</option>`;
+      }).join('');
+    }
+
     // -------------------------------------------------------------------------
     // USER TAB 1: WEIGHT SAMPLING
     // -------------------------------------------------------------------------
     function renderUserSamplingView() {
       const ponds = getFilteredPonds();
-      const firstPond = ponds[0];
-      const firstMetrics = firstPond ? getPondCalculatedMetrics(firstPond) : null;
-      const firstAge = firstPond ? getEffectivePondAgeDays(firstPond) : 1;
-      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+      const firstPond = ponds[0] || null;
+      const today = todayDateISO();
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
-          <div class="bg-gradient-to-r from-emerald-700 to-teal-700 px-5 py-4 text-white">
-            <div class="flex items-center justify-between">
-              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 01</span>
-              <span class="text-xs font-semibold text-emerald-100">${scopeName}</span>
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <i class="fa-solid fa-scale-balanced text-lg"></i>
+                </div>
+                <div>
+                  <h2 class="text-base font-extrabold text-slate-900">Weight Sampling</h2>
+                  <p class="text-[11px] text-slate-500">Record average prawn body weight & update feed curve</p>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">FORM 01</span>
             </div>
-            <h2 class="text-lg font-extrabold mt-1.5">Weight Sampling</h2>
-            <p class="text-xs text-emerald-100/90">Measure sample bakul net weight & udang count to calculate Average Body Weight (g)</p>
+
+            <form onsubmit="handleSamplingSubmit(event)" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Sampling Date</label>
+                  <input type="date" id="samp-date" value="${today}" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
+                  <select id="samp-pond-id" onchange="onSamplingPondChange()" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900">
+                    ${buildPondSelectOptions(firstPond?.id)}
+                  </select>
+                </div>
+              </div>
+
+              <!-- Live Pond Info Banner (Numbers of Udang & Age) -->
+              <div id="samp-pond-banner" class="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
+                ${renderSamplingPondStatsHTML(firstPond)}
+              </div>
+
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Empty Bakul (kg)</label>
+                  <input type="number" step="0.01" min="0" id="samp-empty-wt" placeholder="0.00" oninput="recalcSamplingAvgWeight()" required
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Gross Weight (kg)</label>
+                  <input type="number" step="0.01" min="0.01" id="samp-gross-wt" placeholder="0.00" oninput="recalcSamplingAvgWeight()" required
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">No. of Udang (pcs)</label>
+                  <input type="number" min="1" id="samp-qty" placeholder="100" oninput="recalcSamplingAvgWeight()" required
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+              </div>
+
+              <!-- Auto Calculated Average Weight Display -->
+              <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Udang Average Weight</div>
+                  <div id="samp-net-sub" class="text-[11px] text-emerald-300 font-semibold mt-0.5">Net Sample: 0.00 kg</div>
+                </div>
+                <div class="text-right">
+                  <span id="samp-avg-g-display" class="text-2xl font-extrabold text-amber-400">0.00</span>
+                  <span class="text-xs font-bold text-amber-200 ml-1">gram / pc</span>
+                </div>
+              </div>
+
+              <button type="submit" ${!firstPond ? 'disabled' : ''}
+                class="tap-card w-full py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>Submit Sampling & Sync Cloud</span>
+              </button>
+            </form>
           </div>
+        </div>
+      `;
+    }
 
-          <form onsubmit="handleSamplingSubmit(event)" class="p-5 space-y-4">
-            <!-- Date (Auto) -->
-            <div>
-              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
-              <input type="date" id="samp-date" value="${todayDateISO()}" required
-                class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
-            </div>
-
-            <!-- Select Pond -->
-            <div>
-              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Select Pond</label>
-              <select id="samp-pond-id" onchange="onSamplingPondChange()" required
-                class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
-                ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
-                  <option value="${p.id}">${p.pondNo} (${p.stage}) — ${getCycleById(p.cycleId).name}</option>
-                `).join('')}
-              </select>
-            </div>
-
-            <!-- Auto Display: Numbers of Udang & Age -->
-            <div id="samp-pond-info-card" class="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
-              ${firstPond ? `
-                <div>
-                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Numbers of Udang</div>
-                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstMetrics.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
-                </div>
-                <div>
-                  <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age (+1/day)</div>
-                  <div class="text-base font-extrabold text-slate-900 mt-0.5">${firstAge} <span class="text-xs font-semibold text-slate-500">Days (${firstPond.stage})</span></div>
-                </div>
-              ` : `<div class="col-span-2 text-xs text-slate-500">No ponds configured for this cycle.</div>`}
-            </div>
-
-            <!-- Bakul & Sample Count Inputs -->
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul (kg)</label>
-                <input type="number" step="0.01" min="0" id="samp-empty-kg" placeholder="0.00" oninput="recalcSamplingLive()" required
-                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
-              </div>
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">4. Gross Weight (kg)</label>
-                <input type="number" step="0.01" min="0" id="samp-gross-kg" placeholder="0.00" oninput="recalcSamplingLive()" required
-                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
-              </div>
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">5. Number of Udang</label>
-                <input type="number" step="1" min="1" id="samp-udang-qty" placeholder="e.g. 100" oninput="recalcSamplingLive()" required
-                  class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
-              </div>
-            </div>
-
-            <!-- Live Calculation Result Banner -->
-            <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3 items-center">
-              <div>
-                <div class="text-[10px] font-bold uppercase text-slate-400">Sample Net Weight</div>
-                <div id="samp-live-net" class="text-lg font-extrabold text-white mt-0.5">0.00 kg</div>
-              </div>
-              <div class="text-right">
-                <div class="text-[10px] font-bold uppercase text-amber-300">Udang Average Weight</div>
-                <div id="samp-live-avg" class="text-2xl font-extrabold text-amber-400 mt-0.5">0.00 g</div>
-              </div>
-            </div>
-
-            <!-- Option to Sync Avg Weight to Pond Master -->
-            <label class="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer">
-              <input type="checkbox" id="samp-update-pond-avg" checked class="w-4 h-4 accent-emerald-600 rounded" />
-              <span class="text-xs font-bold text-slate-700">Auto-update pond's current Average Weight (g) for Daily Feeding formula</span>
-            </label>
-
-            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
-              class="w-full py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-700/20 transition flex items-center justify-center gap-2">
-              <i class="fa-solid fa-cloud-arrow-up"></i>
-              <span>Submit Weight Sampling</span>
-            </button>
-          </form>
+    function renderSamplingPondStatsHTML(pond) {
+      if (!pond) {
+        return '<div class="col-span-3 text-xs font-bold text-slate-500">Add a pond in Admin mode to begin</div>';
+      }
+      const m = getPondCalculatedMetrics(pond);
+      const age = getEffectivePondAgeDays(pond);
+      const activeQty = m.balanceQty > 0 ? m.balanceQty : pond.intakeQty;
+      return `
+        <div>
+          <div class="text-[10px] font-bold text-emerald-800 uppercase">Est. Udang Qty</div>
+          <div class="text-sm font-extrabold text-slate-900 mt-0.5">${activeQty.toLocaleString()}</div>
+        </div>
+        <div class="border-x border-emerald-200">
+          <div class="text-[10px] font-bold text-emerald-800 uppercase">Prawn Age</div>
+          <div class="text-sm font-extrabold text-slate-900 mt-0.5">Day ${age}</div>
+        </div>
+        <div>
+          <div class="text-[10px] font-bold text-emerald-800 uppercase">Prev Avg Wt</div>
+          <div class="text-sm font-extrabold text-emerald-700 mt-0.5">${Number(pond.avgWeightG).toFixed(2)} g</div>
         </div>
       `;
     }
@@ -1704,56 +1724,42 @@
     function onSamplingPondChange() {
       const pondId = document.getElementById('samp-pond-id')?.value;
       const pond = getPondById(pondId);
-      const card = document.getElementById('samp-pond-info-card');
-      if (!pond || !card) return;
-
-      const m = getPondCalculatedMetrics(pond);
-      const currentAge = getEffectivePondAgeDays(pond);
-      card.innerHTML = `
-        <div>
-          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Numbers of Udang</div>
-          <div class="text-base font-extrabold text-slate-900 mt-0.5">${m.balanceQty.toLocaleString()} <span class="text-xs font-semibold text-slate-500">pcs</span></div>
-        </div>
-        <div>
-          <div class="text-[10px] font-extrabold uppercase text-emerald-700">Prawn Age (+1/day)</div>
-          <div class="text-base font-extrabold text-slate-900 mt-0.5">${currentAge} <span class="text-xs font-semibold text-slate-500">Days (${pond.stage})</span></div>
-        </div>
-      `;
+      const banner = document.getElementById('samp-pond-banner');
+      if (banner) banner.innerHTML = renderSamplingPondStatsHTML(pond);
     }
 
-    function recalcSamplingLive() {
-      const emptyKg = parseFloat(document.getElementById('samp-empty-kg')?.value) || 0;
-      const grossKg = parseFloat(document.getElementById('samp-gross-kg')?.value) || 0;
-      const qty = parseInt(document.getElementById('samp-udang-qty')?.value, 10) || 0;
+    function recalcSamplingAvgWeight() {
+      const emptyWt = parseFloat(document.getElementById('samp-empty-wt')?.value) || 0;
+      const grossWt = parseFloat(document.getElementById('samp-gross-wt')?.value) || 0;
+      const qty = parseInt(document.getElementById('samp-qty')?.value, 10) || 0;
 
-      const netKg = Math.max(0, grossKg - emptyKg);
+      const netKg = Math.max(0, grossWt - emptyWt);
       const avgG = qty > 0 ? ((netKg * 1000) / qty) : 0;
 
-      document.getElementById('samp-live-net').textContent = `${netKg.toFixed(2)} kg`;
-      document.getElementById('samp-live-avg').textContent = `${avgG.toFixed(2)} g`;
+      const subEl = document.getElementById('samp-net-sub');
+      const avgEl = document.getElementById('samp-avg-g-display');
+      if (subEl) subEl.textContent = `Net Sample: ${netKg.toFixed(2)} kg`;
+      if (avgEl) avgEl.textContent = avgG.toFixed(2);
     }
 
     async function handleSamplingSubmit(e) {
       e.preventDefault();
       const date = document.getElementById('samp-date').value;
       const pondId = document.getElementById('samp-pond-id').value;
-      const pond = getPondById(pondId);
-      if (!pond) return;
-
-      const emptyBakulKg = parseFloat(document.getElementById('samp-empty-kg').value) || 0;
-      const grossWeightKg = parseFloat(document.getElementById('samp-gross-kg').value) || 0;
-      const sampledQty = parseInt(document.getElementById('samp-udang-qty').value, 10) || 0;
-      const shouldUpdatePond = document.getElementById('samp-update-pond-avg').checked;
+      const emptyBakulKg = parseFloat(document.getElementById('samp-empty-wt').value) || 0;
+      const grossWeightKg = parseFloat(document.getElementById('samp-gross-wt').value) || 0;
+      const sampledQty = parseInt(document.getElementById('samp-qty').value, 10) || 0;
 
       if (grossWeightKg <= emptyBakulKg || sampledQty <= 0) {
-        showToast('Gross weight must exceed empty bakul & udang qty > 0', 'error');
+        showToast('Gross weight must exceed empty bakul weight', 'error');
         return;
       }
 
       const netWeightKg = Number((grossWeightKg - emptyBakulKg).toFixed(2));
       const avgWeightG = Number(((netWeightKg * 1000) / sampledQty).toFixed(2));
+      const pond = getPondById(pondId);
 
-      if (shouldUpdatePond) {
+      if (pond) {
         pond.avgWeightG = avgWeightG;
       }
 
@@ -1761,8 +1767,8 @@
         id: 'LOG-' + Date.now(),
         type: 'sampling',
         date,
-        pondId: pond.id,
-        cycleId: pond.cycleId,
+        pondId,
+        cycleId: pond?.cycleId || '',
         emptyBakulKg,
         grossWeightKg,
         netWeightKg,
@@ -1771,221 +1777,203 @@
         createdAt: new Date().toISOString()
       });
 
-      showToast(`Sampling saved! Avg Weight: ${avgWeightG.toFixed(2)} g`, 'success');
-      renderActiveView();
+      showToast(`Sampling saved (${avgWeightG.toFixed(2)}g) & synced!`, 'success');
+      renderEntireApp();
       await pushToDropbox(false);
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 2: DAILY FEEDING (3 DECIMAL PLACES + AUTO-AGE TABLE)
+    // USER TAB 2: DAILY FEEDING (3 DECIMAL PLACES • 30% / 20% / 50% SPLIT)
     // -------------------------------------------------------------------------
     function renderUserFeedingView() {
       const ponds = getFilteredPonds();
-      const firstPond = ponds[0];
-      const calc = firstPond ? calculatePondDailyFeed(firstPond) : null;
-      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+      const firstPond = ponds[0] || null;
+      const today = todayDateISO();
+      const calc = calculatePondDailyFeed(firstPond);
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
-          <div class="bg-gradient-to-r from-amber-600 to-orange-600 px-5 py-4 text-white">
-            <div class="flex items-center justify-between">
-              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 02</span>
-              <span class="text-xs font-semibold text-amber-100">${scopeName}</span>
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                  <i class="fa-solid fa-bowl-food text-lg"></i>
+                </div>
+                <div>
+                  <h2 class="text-base font-extrabold text-slate-900">Daily Feeding</h2>
+                  <p class="text-[11px] text-slate-500">Automated feed schedule (30% / 20% / 50%) • 3 decimals</p>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold">FORM 02</span>
             </div>
-            <h2 class="text-lg font-extrabold mt-1.5">Daily Feeding</h2>
-            <p class="text-xs text-amber-50/90">Auto-age Nursery & Juvenile feed formula • 30% AM / 20% Noon / 50% PM</p>
+
+            <form onsubmit="handleFeedingSubmit(event)" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feeding Date</label>
+                  <input type="date" id="feed-date" value="${today}" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
+                  <select id="feed-pond-id" onchange="onFeedingPondChange()" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900">
+                    ${buildPondSelectOptions(firstPond?.id)}
+                  </select>
+                </div>
+              </div>
+
+              <!-- Dynamic Pond & Formula Banner -->
+              <div id="feed-formula-card" class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+                ${renderFeedingFormulaCardHTML(firstPond)}
+              </div>
+
+              <!-- Actual Feed Input by Session (3 Decimal Places) -->
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-extrabold text-slate-800">Confirm Actual Feed Dispensed (kg)</label>
+                  <button type="button" onclick="autoFillRecommendedSplits()"
+                    class="px-2.5 py-1 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+                    <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Fill Recommended
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label class="block text-[10px] font-extrabold text-slate-600 mb-1">7–8 AM (30%)</label>
+                    <input type="number" step="0.001" min="0" id="feed-morning-kg" value="${calc.split.morning.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                      class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
+                  </div>
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label class="block text-[10px] font-extrabold text-slate-600 mb-1">12–1 PM (20%)</label>
+                    <input type="number" step="0.001" min="0" id="feed-noon-kg" value="${calc.split.noon.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                      class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
+                  </div>
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label class="block text-[10px] font-extrabold text-slate-600 mb-1">6–7 PM (50%)</label>
+                    <input type="number" step="0.001" min="0" id="feed-evening-kg" value="${calc.split.evening.toFixed(3)}" oninput="recalcActualFeedSum()" required
+                      class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 items-center p-3.5 rounded-2xl bg-slate-900 text-white">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Actual Feed Total</div>
+                  <div class="text-xl font-extrabold text-amber-400 mt-0.5"><span id="feed-actual-total">${calc.requiredKg.toFixed(3)}</span> <span class="text-xs text-amber-200">kg</span></div>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Feeding Status</label>
+                  <select id="feed-status-select" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-extrabold text-emerald-300">
+                    <option value="Complete">Complete (100%)</option>
+                    <option value="Partial / Done">Partial / Done</option>
+                  </select>
+                </div>
+              </div>
+
+              <button type="submit" ${!firstPond ? 'disabled' : ''}
+                class="tap-card w-full py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+                <i class="fa-solid fa-circle-check"></i>
+                <span>Submit Daily Feed & Sync Cloud</span>
+              </button>
+            </form>
           </div>
-
-          <form onsubmit="handleDailyFeedingSubmit(event)" class="p-5 space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
-                <input type="date" id="feed-date" value="${todayDateISO()}" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none" />
-              </div>
-
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Select Pond</label>
-                <select id="feed-pond-id" onchange="onFeedingPondChange()" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none">
-                  ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
-                    <option value="${p.id}">${p.pondNo} (${p.stage}) — ${getCycleById(p.cycleId).name}</option>
-                  `).join('')}
-                </select>
-              </div>
-            </div>
-
-            <div id="feed-dynamic-section">
-              ${firstPond ? buildDailyFeedingPanelHTML(firstPond, calc) : `<div class="p-4 rounded-2xl bg-slate-100 text-xs text-slate-500">No ponds available for this cycle.</div>`}
-            </div>
-
-            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
-              class="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-amber-600/20 transition flex items-center justify-center gap-2">
-              <i class="fa-solid fa-check-double"></i>
-              <span>Confirm Daily Feeding & Sync</span>
-            </button>
-          </form>
         </div>
       `;
     }
 
-    function buildDailyFeedingPanelHTML(pond, calc) {
+    function renderFeedingFormulaCardHTML(pond) {
+      if (!pond) {
+        return '<div class="text-xs font-bold text-slate-500">No ponds available in selected cycle</div>';
+      }
       const m = getPondCalculatedMetrics(pond);
-      const currentAge = getEffectivePondAgeDays(pond);
-      const reqStr = calc.requiredKg.toFixed(3);
-      const amStr = calc.split.morning.toFixed(3);
-      const noonStr = calc.split.noon.toFixed(3);
-      const pmStr = calc.split.evening.toFixed(3);
+      const age = getEffectivePondAgeDays(pond);
+      const activeQty = m.balanceQty > 0 ? m.balanceQty : pond.intakeQty;
+      const calc = calculatePondDailyFeed(pond);
 
       return `
-        <div class="space-y-4">
-          <!-- Pond Prawn Qty, Stage & Age Info -->
-          <div class="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
-            <div>
-              <div class="text-[10px] font-bold uppercase text-slate-500">Numbers of Prawn</div>
-              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${m.balanceQty.toLocaleString()}</div>
-            </div>
-            <div class="border-x border-slate-200">
-              <div class="text-[10px] font-bold uppercase text-slate-500">Stage & Age</div>
-              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${pond.stage} • ${currentAge}d</div>
-            </div>
-            <div>
-              <div class="text-[10px] font-bold uppercase text-slate-500">Feed Code</div>
-              <div class="text-xs font-extrabold text-amber-700 mt-0.5">${calc.feedCode}</div>
-            </div>
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-extrabold text-slate-900">
+            <i class="fa-solid fa-shrimp text-amber-600 mr-1"></i>${activeQty.toLocaleString()} Udang • Day ${age}
+          </span>
+          <span class="px-2 py-0.5 rounded-lg bg-amber-200/80 text-amber-950 text-[10px] font-extrabold">${calc.feedCode}</span>
+        </div>
+
+        <div class="flex items-baseline justify-between pt-1 border-t border-amber-200/70">
+          <span class="text-[11px] font-bold text-amber-950">Daily Required Feed:</span>
+          <span class="text-lg font-extrabold text-emerald-800">${calc.requiredKg.toFixed(3)} kg</span>
+        </div>
+
+        <div class="grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold">
+          <div class="p-1.5 rounded-xl bg-white/90 border border-amber-200">
+            <div class="text-slate-500">7–8am (30%)</div>
+            <div class="font-extrabold text-slate-900">${calc.split.morning.toFixed(3)} kg</div>
           </div>
-
-          <!-- Daily Required Feed (3 Decimal Places) & 30/20/50 Split -->
-          <div class="p-4 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Daily Required Feed (100%)</div>
-                <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">${calc.formulaExplanation}</div>
-              </div>
-              <div class="text-right shrink-0">
-                <span class="text-2xl font-extrabold text-amber-400">${reqStr}</span>
-                <span class="text-xs font-bold text-slate-300">kg</span>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-white/10 text-center">
-              <div class="p-2 rounded-xl bg-white/10">
-                <div class="text-[10px] font-bold text-amber-200">7–8 AM (30%)</div>
-                <div class="text-sm font-extrabold mt-0.5">${amStr} kg</div>
-              </div>
-              <div class="p-2 rounded-xl bg-white/10">
-                <div class="text-[10px] font-bold text-amber-200">12–1 PM (20%)</div>
-                <div class="text-sm font-extrabold mt-0.5">${noonStr} kg</div>
-              </div>
-              <div class="p-2 rounded-xl bg-white/10">
-                <div class="text-[10px] font-bold text-amber-200">6–7 PM (50%)</div>
-                <div class="text-sm font-extrabold mt-0.5">${pmStr} kg</div>
-              </div>
-            </div>
+          <div class="p-1.5 rounded-xl bg-white/90 border border-amber-200">
+            <div class="text-slate-500">12–1pm (20%)</div>
+            <div class="font-extrabold text-slate-900">${calc.split.noon.toFixed(3)} kg</div>
           </div>
-
-          <!-- Confirm User Actual Feed Input by Kg (3 Decimal Places) -->
-          <div class="space-y-2.5">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-extrabold text-slate-800">Confirm Actual Feed Dispensed (kg)</label>
-              <button type="button" onclick="fillRecommendedSplits(${amStr}, ${noonStr}, ${pmStr}, ${reqStr})"
-                class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">
-                Fill Recommended 100%
-              </button>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2">
-              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
-                <label class="block text-[10px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
-                <input type="number" step="0.001" min="0" id="feed-input-am" value="${amStr}" oninput="recalcActualFeedTotal(${reqStr})"
-                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
-              </div>
-              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
-                <label class="block text-[10px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
-                <input type="number" step="0.001" min="0" id="feed-input-noon" value="${noonStr}" oninput="recalcActualFeedTotal(${reqStr})"
-                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
-              </div>
-              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
-                <label class="block text-[10px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
-                <input type="number" step="0.001" min="0" id="feed-input-pm" value="${pmStr}" oninput="recalcActualFeedTotal(${reqStr})"
-                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900" />
-              </div>
-            </div>
-
-            <!-- Actual Feed Summary & Done/Complete Toggle -->
-            <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div class="text-[10px] font-extrabold uppercase text-emerald-800">Actual Feed Total</div>
-                <div class="flex items-baseline gap-2">
-                  <span id="feed-actual-total-text" class="text-base font-extrabold text-emerald-900">${reqStr} kg</span>
-                  <span id="feed-variance-text" class="text-[11px] font-bold text-emerald-700">(0.000 kg diff)</span>
-                </div>
-              </div>
-              <select id="feed-completion-status" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold focus:outline-none">
-                <option value="Done / Complete">✓ Done / Complete</option>
-                <option value="Partial Slot Done">⏳ Partial Slot Done</option>
-              </select>
-            </div>
+          <div class="p-1.5 rounded-xl bg-white/90 border border-amber-200">
+            <div class="text-slate-500">6–7pm (50%)</div>
+            <div class="font-extrabold text-slate-900">${calc.split.evening.toFixed(3)} kg</div>
           </div>
         </div>
+
+        <div class="text-[10px] text-amber-900/90 font-semibold">${calc.formulaExplanation}</div>
       `;
     }
 
     function onFeedingPondChange() {
       const pondId = document.getElementById('feed-pond-id')?.value;
       const pond = getPondById(pondId);
-      const container = document.getElementById('feed-dynamic-section');
-      if (!pond || !container) return;
+      const card = document.getElementById('feed-formula-card');
+      if (card) card.innerHTML = renderFeedingFormulaCardHTML(pond);
+
       const calc = calculatePondDailyFeed(pond);
-      container.innerHTML = buildDailyFeedingPanelHTML(pond, calc);
+      const mEl = document.getElementById('feed-morning-kg');
+      const nEl = document.getElementById('feed-noon-kg');
+      const eEl = document.getElementById('feed-evening-kg');
+      if (mEl) mEl.value = calc.split.morning.toFixed(3);
+      if (nEl) nEl.value = calc.split.noon.toFixed(3);
+      if (eEl) eEl.value = calc.split.evening.toFixed(3);
+      recalcActualFeedSum();
     }
 
-    function fillRecommendedSplits(am, noon, pm, req) {
-      document.getElementById('feed-input-am').value = Number(am).toFixed(3);
-      document.getElementById('feed-input-noon').value = Number(noon).toFixed(3);
-      document.getElementById('feed-input-pm').value = Number(pm).toFixed(3);
-      recalcActualFeedTotal(req);
+    function autoFillRecommendedSplits() {
+      onFeedingPondChange();
+      showToast('Filled recommended 30% / 20% / 50% splits', 'info');
     }
 
-    function recalcActualFeedTotal(requiredKg) {
-      const am = parseFloat(document.getElementById('feed-input-am')?.value) || 0;
-      const noon = parseFloat(document.getElementById('feed-input-noon')?.value) || 0;
-      const pm = parseFloat(document.getElementById('feed-input-pm')?.value) || 0;
-
-      const actualTotal = am + noon + pm;
-      const diff = actualTotal - (Number(requiredKg) || 0);
-
-      const totalEl = document.getElementById('feed-actual-total-text');
-      const diffEl = document.getElementById('feed-variance-text');
-      if (totalEl) totalEl.textContent = `${actualTotal.toFixed(3)} kg`;
-      if (diffEl) {
-        const sign = diff > 0 ? '+' : '';
-        diffEl.textContent = `(${sign}${diff.toFixed(3)} kg diff)`;
-      }
+    function recalcActualFeedSum() {
+      const m = parseFloat(document.getElementById('feed-morning-kg')?.value) || 0;
+      const n = parseFloat(document.getElementById('feed-noon-kg')?.value) || 0;
+      const e = parseFloat(document.getElementById('feed-evening-kg')?.value) || 0;
+      const sum = (m + n + e).toFixed(3);
+      const totalEl = document.getElementById('feed-actual-total');
+      if (totalEl) totalEl.textContent = sum;
     }
 
-    async function handleDailyFeedingSubmit(e) {
+    async function handleFeedingSubmit(e) {
       e.preventDefault();
       const date = document.getElementById('feed-date').value;
       const pondId = document.getElementById('feed-pond-id').value;
       const pond = getPondById(pondId);
-      if (!pond) return;
-
       const calc = calculatePondDailyFeed(pond);
-      const morningKg = Number((parseFloat(document.getElementById('feed-input-am').value) || 0).toFixed(3));
-      const noonKg = Number((parseFloat(document.getElementById('feed-input-noon').value) || 0).toFixed(3));
-      const eveningKg = Number((parseFloat(document.getElementById('feed-input-pm').value) || 0).toFixed(3));
+
+      const morningKg = Number((parseFloat(document.getElementById('feed-morning-kg').value) || 0).toFixed(3));
+      const noonKg = Number((parseFloat(document.getElementById('feed-noon-kg').value) || 0).toFixed(3));
+      const eveningKg = Number((parseFloat(document.getElementById('feed-evening-kg').value) || 0).toFixed(3));
       const totalFedKg = Number((morningKg + noonKg + eveningKg).toFixed(3));
-      const status = document.getElementById('feed-completion-status').value;
+      const status = document.getElementById('feed-status-select').value;
 
       appState.logs.unshift({
         id: 'LOG-' + Date.now(),
         type: 'feeding',
         date,
-        pondId: pond.id,
-        cycleId: pond.cycleId,
+        pondId,
+        cycleId: pond?.cycleId || '',
         feedCode: calc.feedCode,
-        requiredKg: Number(calc.requiredKg.toFixed(3)),
+        requiredKg: calc.requiredKg,
         morningKg,
         noonKg,
         eveningKg,
@@ -1994,107 +1982,105 @@
         createdAt: new Date().toISOString()
       });
 
-      showToast(`Feeding (${totalFedKg.toFixed(3)} kg) confirmed & synced!`, 'success');
-      renderActiveView();
+      showToast(`Daily feed (${totalFedKg.toFixed(3)} kg) saved & synced!`, 'success');
+      renderEntireApp();
       await pushToDropbox(false);
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 3: HARVEST (1 KG = 20 PCS UDANG)
+    // USER TAB 3: HARVEST (MULTI-BAKUL WEIGHING • 1 KG = 20 PCS UDANG)
     // -------------------------------------------------------------------------
     function renderUserHarvestView() {
       const ponds = getFilteredPonds();
-      const scopeName = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+      const firstPond = ponds[0] || null;
+      const today = todayDateISO();
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
-          <div class="bg-gradient-to-r from-cyan-700 to-blue-700 px-5 py-4 text-white">
-            <div class="flex items-center justify-between">
-              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 03</span>
-              <span class="text-xs font-semibold text-cyan-100">${scopeName}</span>
-            </div>
-            <h2 class="text-lg font-extrabold mt-1.5">Harvest Weighing</h2>
-            <p class="text-xs text-cyan-100/90">Multi-bakul gross weight entry • Auto Qty calculation (1 kg = 20 pcs udang)</p>
-          </div>
-
-          <form onsubmit="handleHarvestSubmit(event)" class="p-5 space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
-                <input type="date" id="harv-date" value="${todayDateISO()}" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900" />
-              </div>
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Pond Number</label>
-                <select id="harv-pond-id" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-white text-sm font-extrabold text-slate-900">
-                  ${ponds.length === 0 ? `<option value="">No ponds available</option>` : ponds.map(p => `
-                    <option value="${p.id}">${p.pondNo} — ${getCycleById(p.cycleId).name}</option>
-                  `).join('')}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul Weight (kg per bakul)</label>
-              <input type="number" step="0.01" min="0" id="harv-empty-kg" value="2.00" oninput="recalcHarvestTotals()" required
-                class="w-full px-4 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900" />
-            </div>
-
-            <!-- Dynamic Multi-Bakul Gross Weights -->
-            <div class="space-y-2">
-              <div class="flex items-center justify-between">
-                <label class="text-xs font-extrabold text-slate-700">4. Gross Weight Each Bakul (kg)</label>
-                <button type="button" onclick="addHarvestBakulRow()"
-                  class="px-3 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 text-xs font-extrabold">
-                  + Add Bakul
-                </button>
-              </div>
-
-              <div id="harv-bakuls-list" class="space-y-2">
-                ${renderBakulInputRows('harvest', harvestBakulWeights)}
-              </div>
-            </div>
-
-            <!-- Live Harvest Summary Card -->
-            <div class="p-4 rounded-2xl bg-slate-900 text-white space-y-2">
-              <div class="flex justify-between text-xs text-slate-300">
-                <span>Total Gross: <b id="harv-live-gross" class="text-white">0.00 kg</b></span>
-                <span>Total Tare: <b id="harv-live-tare" class="text-white">0.00 kg</b></span>
-              </div>
-              <div class="grid grid-cols-2 gap-3 pt-2 border-t border-white/10">
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-2xl bg-cyan-100 text-cyan-700 flex items-center justify-center">
+                  <i class="fa-solid fa-basket-shopping text-lg"></i>
+                </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-cyan-300">Total Net Weight</div>
-                  <div id="harv-live-net" class="text-xl font-extrabold text-white mt-0.5">0.00 kg</div>
+                  <h2 class="text-base font-extrabold text-slate-900">Pond Harvest</h2>
+                  <p class="text-[11px] text-slate-500">Multi-bakul gross weight entry (1 kg = 20 pcs udang)</p>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 text-[10px] font-extrabold">FORM 03</span>
+            </div>
+
+            <form onsubmit="handleHarvestSubmit(event)" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Harvest Date</label>
+                  <input type="date" id="harv-date" value="${today}" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond Number</label>
+                  <select id="harv-pond-id" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900">
+                    ${buildPondSelectOptions(firstPond?.id)}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Tare Weight (kg per bakul)</label>
+                <input type="number" step="0.01" min="0" id="harv-empty-bakul" value="2.0" oninput="recalcHarvestTotals()" required
+                  class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+              </div>
+
+              <!-- Multi-Bakul Gross Weights -->
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-extrabold text-slate-800">Bakul Gross Weights (kg)</label>
+                  <button type="button" onclick="addHarvestBakulRow()"
+                    class="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-[11px] font-extrabold shadow-2xs">
+                    <i class="fa-solid fa-plus mr-1"></i>Add Bakul
+                  </button>
+                </div>
+
+                <div id="harv-bakul-list" class="space-y-2">
+                  ${renderBakulInputsHTML(harvestBakulWeights, 'harvest')}
+                </div>
+              </div>
+
+              <!-- Auto Display Total Weight & Qty (1kg = 20pcs) -->
+              <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Total Net Weight</div>
+                  <div class="text-xl font-extrabold text-cyan-400 mt-0.5"><span id="harv-total-net">0.00</span> <span class="text-xs text-cyan-200">kg</span></div>
                 </div>
                 <div class="text-right">
-                  <div class="text-[10px] font-bold uppercase text-amber-300">Est. Qty (1kg = 20pcs)</div>
-                  <div id="harv-live-qty" class="text-xl font-extrabold text-amber-400 mt-0.5">0 pcs</div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Est. Udang Qty (20/kg)</div>
+                  <div class="text-xl font-extrabold text-amber-400 mt-0.5"><span id="harv-total-qty">0</span> <span class="text-xs text-amber-200">pcs</span></div>
                 </div>
               </div>
-            </div>
 
-            <button type="submit" ${ponds.length === 0 ? 'disabled' : ''}
-              class="w-full py-3.5 rounded-2xl bg-cyan-700 hover:bg-cyan-800 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-cyan-700/20 transition flex items-center justify-center gap-2">
-              <i class="fa-solid fa-basket-shopping"></i>
-              <span>Submit Harvest & Sync Dropbox</span>
-            </button>
-          </form>
+              <button type="submit" ${!firstPond ? 'disabled' : ''}
+                class="tap-card w-full py-3.5 rounded-2xl bg-cyan-700 hover:bg-cyan-800 disabled:opacity-50 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>Submit Harvest & Sync Cloud</span>
+              </button>
+            </form>
+          </div>
         </div>
       `;
     }
 
-    function renderBakulInputRows(mode, arr) {
+    function renderBakulInputsHTML(arr, mode) {
       return arr.map((val, idx) => `
         <div class="flex items-center gap-2">
-          <span class="w-16 text-xs font-extrabold text-slate-500 shrink-0">Bakul #${idx + 1}</span>
-          <input type="number" step="0.01" min="0" placeholder="Gross kg"
-            value="${val}"
-            oninput="updateBakulValue('${mode}', ${idx}, this.value)"
-            class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:ring-2 focus:ring-cyan-500 focus:outline-none" />
+          <span class="w-16 text-[11px] font-extrabold text-slate-500">Bakul #${idx + 1}</span>
+          <input type="number" step="0.01" min="0.01" placeholder="Gross kg" value="${val}"
+            oninput="updateBakulValue('${mode}', ${idx}, this.value)" required
+            class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
           ${arr.length > 1 ? `
             <button type="button" onclick="removeBakulRow('${mode}', ${idx})"
-              class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center shrink-0">
+              class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center">
               <i class="fa-solid fa-trash-can text-xs"></i>
             </button>
           ` : ''}
@@ -2104,74 +2090,76 @@
 
     function addHarvestBakulRow() {
       harvestBakulWeights.push('');
-      document.getElementById('harv-bakuls-list').innerHTML = renderBakulInputRows('harvest', harvestBakulWeights);
+      document.getElementById('harv-bakul-list').innerHTML = renderBakulInputsHTML(harvestBakulWeights, 'harvest');
+      recalcHarvestTotals();
     }
 
     function addSalesBakulRow() {
       salesBakulWeights.push('');
-      document.getElementById('sales-bakuls-list').innerHTML = renderBakulInputRows('sales', salesBakulWeights);
+      document.getElementById('sales-bakul-list').innerHTML = renderBakulInputsHTML(salesBakulWeights, 'sales');
+      recalcSalesTotals();
     }
 
-    function updateBakulValue(mode, index, val) {
+    function removeBakulRow(mode, idx) {
       if (mode === 'harvest') {
-        harvestBakulWeights[index] = val;
+        harvestBakulWeights.splice(idx, 1);
+        document.getElementById('harv-bakul-list').innerHTML = renderBakulInputsHTML(harvestBakulWeights, 'harvest');
         recalcHarvestTotals();
       } else {
-        salesBakulWeights[index] = val;
+        salesBakulWeights.splice(idx, 1);
+        document.getElementById('sales-bakul-list').innerHTML = renderBakulInputsHTML(salesBakulWeights, 'sales');
         recalcSalesTotals();
       }
     }
 
-    function removeBakulRow(mode, index) {
+    function updateBakulValue(mode, idx, val) {
       if (mode === 'harvest') {
-        harvestBakulWeights.splice(index, 1);
-        document.getElementById('harv-bakuls-list').innerHTML = renderBakulInputRows('harvest', harvestBakulWeights);
+        harvestBakulWeights[idx] = val;
         recalcHarvestTotals();
       } else {
-        salesBakulWeights.splice(index, 1);
-        document.getElementById('sales-bakuls-list').innerHTML = renderBakulInputRows('sales', salesBakulWeights);
+        salesBakulWeights[idx] = val;
         recalcSalesTotals();
       }
     }
 
     function recalcHarvestTotals() {
-      const emptyKg = parseFloat(document.getElementById('harv-empty-kg')?.value) || 0;
-      const validWeights = harvestBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
-      const totalGross = validWeights.reduce((a, b) => a + b, 0);
-      const totalTare = validWeights.length * emptyKg;
-      const totalNet = Math.max(0, totalGross - totalTare);
+      const tare = parseFloat(document.getElementById('harv-empty-bakul')?.value) || 0;
+      let totalNet = 0;
+      harvestBakulWeights.forEach(w => {
+        const gross = parseFloat(w) || 0;
+        if (gross > 0) totalNet += Math.max(0, gross - tare);
+      });
       const estQty = Math.round(totalNet * 20);
-
-      document.getElementById('harv-live-gross').textContent = `${totalGross.toFixed(2)} kg`;
-      document.getElementById('harv-live-tare').textContent = `${totalTare.toFixed(2)} kg`;
-      document.getElementById('harv-live-net').textContent = `${totalNet.toFixed(2)} kg`;
-      document.getElementById('harv-live-qty').textContent = `${estQty.toLocaleString()} pcs`;
+      const netEl = document.getElementById('harv-total-net');
+      const qtyEl = document.getElementById('harv-total-qty');
+      if (netEl) netEl.textContent = totalNet.toFixed(2);
+      if (qtyEl) qtyEl.textContent = estQty.toLocaleString();
     }
 
     async function handleHarvestSubmit(e) {
       e.preventDefault();
       const date = document.getElementById('harv-date').value;
       const pondId = document.getElementById('harv-pond-id').value;
-      const pond = getPondById(pondId);
-      if (!pond) return;
-
-      const emptyBakulKg = parseFloat(document.getElementById('harv-empty-kg').value) || 0;
+      const emptyBakulKg = parseFloat(document.getElementById('harv-empty-bakul').value) || 0;
       const bakuls = harvestBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
 
       if (bakuls.length === 0) {
-        showToast('Please enter at least one bakul gross weight', 'error');
+        showToast('Enter at least one bakul gross weight', 'error');
         return;
       }
 
-      const totalNetKg = Number(bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2));
+      const totalNetKg = Number(
+        bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2)
+      );
       const estimatedQty = Math.round(totalNetKg * 20);
+      const pond = getPondById(pondId);
 
       appState.logs.unshift({
         id: 'LOG-' + Date.now(),
         type: 'harvest',
         date,
-        pondId: pond.id,
-        cycleId: pond.cycleId,
+        pondId,
+        cycleId: pond?.cycleId || '',
         emptyBakulKg,
         bakuls,
         totalNetKg,
@@ -2180,187 +2168,197 @@
       });
 
       harvestBakulWeights = [''];
-      showToast(`Harvest recorded: ${totalNetKg.toFixed(2)} kg (${estimatedQty.toLocaleString()} pcs)`, 'success');
-      renderActiveView();
+      showToast(`Harvest (${totalNetKg.toFixed(2)} kg / ${estimatedQty} pcs) saved!`, 'success');
+      renderEntireApp();
       await pushToDropbox(false);
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 4: SALES & WHATSAPP DISPATCH SHARE
+    // USER TAB 4: SALES DISPATCH & WHATSAPP SHARE
     // -------------------------------------------------------------------------
     function renderUserSalesView() {
-      const ponds = getFilteredPonds();
-      const defaultCycleId = activeCycleFilter !== 'ALL' ? activeCycleFilter : (appState.cycles[0]?.id || '');
+      const today = todayDateISO();
+      const defaultCycleId = activeCycleFilter !== 'ALL'
+        ? activeCycleFilter
+        : (appState.cycles[0]?.id || '');
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 overflow-hidden">
-          <div class="bg-gradient-to-r from-indigo-700 to-violet-700 px-5 py-4 text-white">
-            <div class="flex items-center justify-between">
-              <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wider">Daily Form 04</span>
-              <span class="text-xs font-semibold text-indigo-100">Lorry Dispatch</span>
-            </div>
-            <h2 class="text-lg font-extrabold mt-1.5">Sales & Dispatch</h2>
-            <p class="text-xs text-indigo-100/90">Weigh outgoing lorry bakuls & share instant WhatsApp Sales Report</p>
-          </div>
-
-          <form onsubmit="handleSalesSubmit(event)" class="p-5 space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">1. Date (Auto)</label>
-                <input type="date" id="sales-date" value="${todayDateISO()}" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900" />
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                  <i class="fa-solid fa-truck-fast text-lg"></i>
+                </div>
+                <div>
+                  <h2 class="text-base font-extrabold text-slate-900">Sales Dispatch</h2>
+                  <p class="text-[11px] text-slate-500">Lorry weighing & instant WhatsApp sales report</p>
+                </div>
               </div>
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">2. Lorry Number</label>
-                <input type="text" id="sales-lorry-no" placeholder="e.g. NDK 8842" required
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-300 uppercase text-sm font-extrabold text-slate-900" />
-              </div>
+              <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold">FORM 04</span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">Cycle Reference</label>
-                <select id="sales-cycle-id" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-800">
-                  ${appState.cycles.map(c => `<option value="${c.id}" ${c.id === defaultCycleId ? 'selected' : ''}>${c.name}</option>`).join('')}
-                </select>
+            <form onsubmit="handleSalesSubmit(event, true)" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Sales Date</label>
+                  <input type="date" id="sales-date" value="${today}" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Lorry Number</label>
+                  <input type="text" id="sales-lorry-no" placeholder="e.g. NDK 8842" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 uppercase text-xs font-extrabold" />
+                </div>
               </div>
-              <div>
-                <label class="block text-xs font-extrabold text-slate-700 mb-1.5">Pond Reference (Optional)</label>
-                <select id="sales-pond-id" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-800">
-                  <option value="">All / Mixed Ponds</option>
-                  ${ponds.map(p => `<option value="${p.id}">${p.pondNo}</option>`).join('')}
-                </select>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Cycle</label>
+                  <select id="sales-cycle-id" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
+                    ${appState.cycles.map(c => `<option value="${c.id}" ${c.id === defaultCycleId ? 'selected' : ''}>${c.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Weight (kg)</label>
+                  <input type="number" step="0.01" min="0" id="sales-empty-bakul" value="2.0" oninput="recalcSalesTotals()" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label class="block text-xs font-extrabold text-slate-700 mb-1.5">3. Empty Bakul Weight (kg per bakul)</label>
-              <input type="number" step="0.01" min="0" id="sales-empty-kg" value="2.00" oninput="recalcSalesTotals()" required
-                class="w-full px-4 py-3 rounded-2xl border border-slate-300 text-sm font-extrabold text-slate-900" />
-            </div>
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-extrabold text-slate-800">Gross Weight Each Bakul (kg)</label>
+                  <button type="button" onclick="addSalesBakulRow()"
+                    class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-2xs">
+                    <i class="fa-solid fa-plus mr-1"></i>Add Bakul
+                  </button>
+                </div>
+                <div id="sales-bakul-list" class="space-y-2">
+                  ${renderBakulInputsHTML(salesBakulWeights, 'sales')}
+                </div>
+              </div>
 
-            <!-- Dynamic Multi-Bakul Gross Weights -->
-            <div class="space-y-2">
-              <div class="flex items-center justify-between">
-                <label class="text-xs font-extrabold text-slate-700">4. Gross Weight Each Bakul (kg)</label>
-                <button type="button" onclick="addSalesBakulRow()"
-                  class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold">
-                  + Add Bakul
+              <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Total Net Weight</div>
+                  <div class="text-[11px] text-indigo-300 font-semibold mt-0.5"><span id="sales-bakul-count">1</span> Bakul(s) Weighed</div>
+                </div>
+                <div class="text-right">
+                  <span id="sales-total-net" class="text-2xl font-extrabold text-emerald-400">0.00</span>
+                  <span class="text-xs font-bold text-emerald-200 ml-1">kg</span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button type="button" onclick="handleSalesSubmit(event, false)"
+                  class="tap-card py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs shadow flex items-center justify-center gap-2">
+                  <i class="fa-solid fa-cloud-arrow-up"></i>
+                  <span>Submit Only</span>
+                </button>
+                <button type="submit"
+                  class="tap-card py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+                  <i class="fa-brands fa-whatsapp text-base"></i>
+                  <span>SUBMIT & Share WhatsApp</span>
                 </button>
               </div>
-              <div id="sales-bakuls-list" class="space-y-2">
-                ${renderBakulInputRows('sales', salesBakulWeights)}
-              </div>
-            </div>
-
-            <!-- Live Total Net Weight Display -->
-            <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
-              <div>
-                <div class="text-[10px] font-bold uppercase text-indigo-300">Total Net Weight</div>
-                <div class="text-xs text-slate-400 mt-0.5"><span id="sales-live-count">0</span> Bakuls weighed</div>
-              </div>
-              <div class="text-right">
-                <span id="sales-live-net" class="text-2xl font-extrabold text-amber-400">0.00</span>
-                <span class="text-xs font-bold text-slate-300">KG</span>
-              </div>
-            </div>
-
-            <!-- Submit & Share to WhatsApp -->
-            <button type="submit"
-              class="w-full py-3.5 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] active:scale-[0.99] text-slate-950 font-extrabold text-sm shadow-lg transition flex items-center justify-center gap-2">
-              <i class="fa-brands fa-whatsapp text-lg"></i>
-              <span>SUBMIT & Share Sales Report to WhatsApp</span>
-            </button>
-          </form>
+            </form>
+          </div>
         </div>
       `;
     }
 
     function recalcSalesTotals() {
-      const emptyKg = parseFloat(document.getElementById('sales-empty-kg')?.value) || 0;
-      const validWeights = salesBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
-      const totalGross = validWeights.reduce((a, b) => a + b, 0);
-      const totalTare = validWeights.length * emptyKg;
-      const totalNet = Math.max(0, totalGross - totalTare);
-
-      document.getElementById('sales-live-count').textContent = validWeights.length;
-      document.getElementById('sales-live-net').textContent = totalNet.toFixed(2);
+      const tare = parseFloat(document.getElementById('sales-empty-bakul')?.value) || 0;
+      let totalNet = 0;
+      let count = 0;
+      salesBakulWeights.forEach(w => {
+        const gross = parseFloat(w) || 0;
+        if (gross > 0) {
+          totalNet += Math.max(0, gross - tare);
+          count++;
+        }
+      });
+      const netEl = document.getElementById('sales-total-net');
+      const cntEl = document.getElementById('sales-bakul-count');
+      if (netEl) netEl.textContent = totalNet.toFixed(2);
+      if (cntEl) cntEl.textContent = count;
     }
 
-    async function handleSalesSubmit(e) {
-      e.preventDefault();
+    async function handleSalesSubmit(e, shareWhatsapp = true) {
+      if (e) e.preventDefault();
       const date = document.getElementById('sales-date').value;
       const lorryNo = document.getElementById('sales-lorry-no').value.trim().toUpperCase();
-      const cycleId = document.getElementById('sales-cycle-id').value;
-      const pondId = document.getElementById('sales-pond-id').value;
-      const emptyBakulKg = parseFloat(document.getElementById('sales-empty-kg').value) || 0;
+      const cycleId = document.getElementById('sales-cycle-id')?.value || '';
+      const emptyBakulKg = parseFloat(document.getElementById('sales-empty-bakul').value) || 0;
       const bakuls = salesBakulWeights.map(v => parseFloat(v) || 0).filter(v => v > 0);
 
-      if (bakuls.length === 0) {
-        showToast('Enter at least one bakul gross weight', 'error');
+      if (!lorryNo || bakuls.length === 0) {
+        showToast('Please enter Lorry Number and at least one bakul weight', 'error');
         return;
       }
 
-      const totalNetKg = Number(bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2));
-      const cycle = cycleId ? getCycleById(cycleId) : null;
-      const pond = pondId ? getPondById(pondId) : null;
+      const totalNetKg = Number(
+        bakuls.reduce((sum, g) => sum + Math.max(0, g - emptyBakulKg), 0).toFixed(2)
+      );
 
-      appState.logs.unshift({
+      const record = {
         id: 'LOG-' + Date.now(),
         type: 'sales',
         date,
-        cycleId,
-        pondId,
         lorryNo,
+        cycleId,
         emptyBakulKg,
         bakuls,
         totalNetKg,
         createdAt: new Date().toISOString()
-      });
+      };
 
-      const waMessage =
-        `*UDANG GALAH SALES DISPATCH REPORT*\n` +
-        `Date: ${date}\n` +
-        (cycle ? `Cycle: ${cycle.name}\n` : '') +
-        (pond ? `Pond: ${pond.pondNo}\n` : '') +
-        `Lorry Number: *${lorryNo}*\n` +
-        `Bakul Count: ${bakuls.length} (Empty Tare: ${emptyBakulKg.toFixed(2)} kg)\n` +
-        `Gross Weights (kg): ${bakuls.map(b => b.toFixed(2)).join(', ')}\n` +
-        `*TOTAL NET WEIGHT: ${totalNetKg.toFixed(2)} KG*`;
-
+      appState.logs.unshift(record);
       salesBakulWeights = [''];
-      showToast('Sales saved! Opening WhatsApp share...', 'success');
-      renderActiveView();
+      showToast(`Sales (${totalNetKg.toFixed(2)} kg) recorded & synced!`, 'success');
+      renderEntireApp();
       await pushToDropbox(false);
 
-      window.open(`https://wa.me/?text=${encodeURIComponent(waMessage)}`, '_blank');
+      if (shareWhatsapp) {
+        const cycleName = cycleId ? getCycleById(cycleId).name : 'All Cycles';
+        const msg =
+          `*UDANG GALAH FARM - SALES REPORT*\n` +
+          `Date: ${date}\n` +
+          `Cycle: ${cycleName}\n` +
+          `Lorry No: ${lorryNo}\n` +
+          `Bakuls: ${bakuls.length} (Tare: ${emptyBakulKg.toFixed(2)} kg)\n` +
+          `Gross List: ${bakuls.map(b => b.toFixed(2) + 'kg').join(', ')}\n` +
+          `*Total Net Weight: ${totalNetKg.toFixed(2)} kg*`;
+        openWhatsAppWithText(msg);
+      }
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 5: POND SUMMARY & EXECUTIVE REPORT
+    // USER TAB 5: POND SUMMARY & EXECUTIVE REPORT (WITH CLICKABLE HARVEST DETAILS)
     // -------------------------------------------------------------------------
     function renderUserSummaryView() {
       return `
         <div class="space-y-4">
-          <!-- Segmented Sub-Navigation: Pond Summary vs Executive Report -->
-          <div class="bg-white p-1.5 rounded-2xl border border-slate-200 grid grid-cols-2 gap-1.5 shadow-2xs">
+          <!-- Sub-Tab Toggle: Pond Summary vs Executive Report -->
+          <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs grid grid-cols-2 gap-1.5">
             <button onclick="switchSummarySubView('pond')"
-              class="py-2.5 rounded-xl text-xs font-extrabold transition ${
-                summarySubView === 'pond' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              class="py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                summarySubView === 'pond' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
               }">
-              <i class="fa-solid fa-water mr-1.5"></i>Pond Summary
+              <i class="fa-solid fa-water"></i>
+              <span>Pond Summary</span>
             </button>
             <button onclick="switchSummarySubView('executive')"
-              class="py-2.5 rounded-xl text-xs font-extrabold transition ${
-                summarySubView === 'executive' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              class="py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                summarySubView === 'executive' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
               }">
-              <i class="fa-solid fa-chart-pie mr-1.5"></i>Executive Report
+              <i class="fa-solid fa-chart-pie"></i>
+              <span>Executive Report</span>
             </button>
           </div>
 
-          <div id="summary-subview-body">
-            ${summarySubView === 'pond' ? buildPondSummaryCardHTML() : buildExecutiveReportHTML()}
-          </div>
+          ${summarySubView === 'pond' ? renderPondSummarySubView() : renderExecutiveReportSubView()}
         </div>
       `;
     }
@@ -2370,244 +2368,210 @@
       renderActiveView();
     }
 
-    function buildPondSummaryCardHTML() {
-      const visiblePonds = getFilteredPonds();
-      const selectedPondId = document.getElementById('sum-select-pond')?.value || visiblePonds[0]?.id;
-      const basePond = getPondById(selectedPondId) || visiblePonds[0];
+    function renderPondSummarySubView() {
+      const uniquePondNos = [...new Set(appState.ponds.map(p => p.pondNo))];
+      const selectedPondNo = document.getElementById('sum-pond-no-select')?.value || uniquePondNos[0] || '';
+      const matchingCycles = appState.ponds
+        .filter(p => p.pondNo === selectedPondNo)
+        .map(p => getCycleById(p.cycleId));
+      const selectedCycleId = document.getElementById('sum-cycle-select')?.value || matchingCycles[0]?.id || '';
 
-      const uniquePondNumbers = [...new Set(appState.ponds.map(p => p.pondNo))];
-      const selectedPondNo = document.getElementById('sum-select-pond-no')?.value || basePond?.pondNo || uniquePondNumbers[0] || '';
-      const pondsMatchingNo = appState.ponds.filter(p => p.pondNo === selectedPondNo);
-      const selectedCycleId = document.getElementById('sum-select-cycle')?.value || basePond?.cycleId || pondsMatchingNo[0]?.cycleId || '';
+      const targetPond = appState.ponds.find(p => p.pondNo === selectedPondNo && p.cycleId === selectedCycleId)
+        || appState.ponds.find(p => p.pondNo === selectedPondNo)
+        || null;
 
-      const targetPond = pondsMatchingNo.find(p => p.cycleId === selectedCycleId) || pondsMatchingNo[0] || basePond;
-      const metrics = targetPond ? getPondCalculatedMetrics(targetPond) : null;
-      const cycle = targetPond ? getCycleById(targetPond.cycleId) : null;
-      const effectiveAge = targetPond ? getEffectivePondAgeDays(targetPond) : 1;
+      if (!targetPond) {
+        return `
+          <div class="bg-white rounded-3xl p-6 text-center border border-slate-200 space-y-2">
+            <i class="fa-solid fa-water text-3xl text-slate-300"></i>
+            <p class="text-xs font-bold text-slate-500">No ponds configured yet. Add ponds in Admin mode.</p>
+          </div>
+        `;
+      }
+
+      const m = getPondCalculatedMetrics(targetPond);
+      const age = getEffectivePondAgeDays(targetPond);
+      const cycle = getCycleById(targetPond.cycleId);
+      const dailyReq = calculatePondDailyFeed(targetPond);
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-5 space-y-4">
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
           <div class="flex items-center justify-between">
             <div>
-              <h2 class="text-base font-extrabold text-slate-900">Pond Summary</h2>
-              <p class="text-xs text-slate-500">Select by Pond No. then Cycle</p>
+              <h2 class="text-base font-extrabold text-slate-900">Pond Status Summary</h2>
+              <p class="text-[11px] text-slate-500">Select by Pond No. then Cycle</p>
             </div>
-            ${cycle ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">${cycle.name}</span>` : ''}
-          </div>
-
-          <!-- Dual Selector: 1. Pond No. -> 2. Cycle -->
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-[11px] font-extrabold text-slate-600 mb-1">1. Select Pond No.</label>
-              <select id="sum-select-pond-no" onchange="refreshPondSummaryView()"
-                class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900">
-                ${uniquePondNumbers.length === 0 ? `<option value="">No Ponds</option>` : uniquePondNumbers.map(no => `
-                  <option value="${no}" ${no === selectedPondNo ? 'selected' : ''}>${no}</option>
-                `).join('')}
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-extrabold text-slate-600 mb-1">2. Select Cycle</label>
-              <select id="sum-select-cycle" onchange="refreshPondSummaryView()"
-                class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold text-slate-900">
-                ${appState.cycles.map(c => `
-                  <option value="${c.id}" ${targetPond?.cycleId === c.id ? 'selected' : ''}>${c.name}</option>
-                `).join('')}
-              </select>
-            </div>
-          </div>
-
-          ${targetPond && metrics ? `
-            <!-- Key Pond KPIs -->
-            <div class="grid grid-cols-2 gap-3">
-              <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
-                <div class="text-[10px] font-extrabold uppercase text-emerald-700">Pond Status</div>
-                <div class="text-base font-extrabold text-slate-900 mt-0.5">${targetPond.status} • ${targetPond.stage}</div>
-                <div class="text-[11px] text-slate-600 mt-0.5">Age: ${effectiveAge}d • Avg: ${targetPond.avgWeightG}g</div>
-              </div>
-
-              <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200">
-                <div class="text-[10px] font-extrabold uppercase text-sky-700">Pond Density</div>
-                <div class="text-base font-extrabold text-slate-900 mt-0.5">${metrics.densityPerM2.toFixed(1)} <span class="text-xs font-semibold">prawn/m²</span></div>
-                <div class="text-[11px] text-slate-600 mt-0.5">Area: ${targetPond.sizeM2.toLocaleString()} m²</div>
-              </div>
-
-              <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200">
-                <div class="text-[10px] font-extrabold uppercase text-amber-800">Current Feeds Intake</div>
-                <div class="text-lg font-extrabold text-slate-900 mt-0.5">${metrics.totalFeedKg.toFixed(3)} <span class="text-xs font-semibold">kg</span></div>
-                <div class="text-[11px] text-slate-600 mt-0.5">Total Cumulative Feed</div>
-              </div>
-
-              <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200">
-                <div class="text-[10px] font-extrabold uppercase text-indigo-700">Survive Percentage</div>
-                <div class="text-lg font-extrabold text-slate-900 mt-0.5">${metrics.harvestSurvivalPct.toFixed(1)}%</div>
-                <div class="text-[11px] text-slate-600 mt-0.5">Harvest / Intake</div>
-              </div>
-            </div>
-
-            <!-- Estimate Udang QTY Balance (Intake - Harvest = Balance) -->
-            <div class="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
-              <div class="flex items-center justify-between text-xs">
-                <span class="text-slate-400">Stocking Intake Qty:</span>
-                <span class="font-extrabold text-white">${metrics.intakeQty.toLocaleString()} pcs</span>
-              </div>
-              <div class="flex items-center justify-between text-xs">
-                <span class="text-slate-400">Total Harvested Qty:</span>
-                <span class="font-extrabold text-cyan-300">- ${metrics.totalHarvestQty.toLocaleString()} pcs (${metrics.totalHarvestKg.toFixed(2)} kg)</span>
-              </div>
-              <div class="pt-2.5 border-t border-white/15 flex items-center justify-between">
-                <div>
-                  <div class="text-[10px] font-extrabold uppercase text-amber-300">Estimate Udang QTY Balance</div>
-                  <div class="text-[10px] text-slate-400">Intake − Harvest = Balance</div>
-                </div>
-                <div class="text-xl font-extrabold text-amber-400">${metrics.balanceQty.toLocaleString()} pcs</div>
-              </div>
-            </div>
-
-            <!-- Share Summary to WhatsApp -->
-            <button onclick="sharePondSummaryToWhatsApp('${targetPond.id}')"
-              class="w-full py-3.5 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs shadow flex items-center justify-center gap-2">
-              <i class="fa-brands fa-whatsapp text-base"></i>
-              <span>SHARE Pond Summary to WhatsApp</span>
+            <button onclick="sharePondSummaryWhatsApp('${targetPond.id}')"
+              class="px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow flex items-center gap-1.5">
+              <i class="fa-brands fa-whatsapp text-sm"></i>
+              <span>Share</span>
             </button>
-          ` : `
-            <div class="p-6 text-center rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-              No pond record matches this Pond No. and Cycle combination.
+          </div>
+
+          <!-- Select by Pond No. then Cycle -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">1. Select Pond No.</label>
+              <select id="sum-pond-no-select" onchange="renderActiveView()"
+                class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold">
+                ${uniquePondNos.map(no => `<option value="${no}" ${no === selectedPondNo ? 'selected' : ''}>${no}</option>`).join('')}
+              </select>
             </div>
-          `}
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">2. Select Cycle</label>
+              <select id="sum-cycle-select" onchange="renderActiveView()"
+                class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-extrabold">
+                ${matchingCycles.map(c => `<option value="${c.id}" ${c.id === targetPond.cycleId ? 'selected' : ''}>${c.name}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <!-- Status Header Banner -->
+          <div class="p-4 rounded-2xl bg-gradient-to-r from-emerald-900 to-teal-800 text-white flex items-center justify-between">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-200">${cycle.name}</div>
+              <div class="text-lg font-extrabold mt-0.5">${targetPond.pondNo} • ${targetPond.stage}</div>
+              <div class="text-xs text-emerald-100 mt-0.5">Age: Day ${age} • Avg Wt: ${Number(targetPond.avgWeightG).toFixed(2)} g</div>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-extrabold">
+              ${targetPond.status}
+            </span>
+          </div>
+
+          <!-- Key Metrics Grid -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <div class="text-[10px] font-bold uppercase text-slate-500">Pond Density</div>
+              <div class="text-base font-extrabold text-slate-900 mt-0.5">${m.densityPerM2.toFixed(2)} <span class="text-xs font-semibold text-slate-500">prawn/m²</span></div>
+              <div class="text-[10px] text-slate-500 mt-0.5">Size: ${targetPond.sizeM2} m²</div>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
+              <div class="text-[10px] font-bold uppercase text-amber-900">Current Feeds Intake</div>
+              <div class="text-base font-extrabold text-amber-800 mt-0.5">${m.totalFeedKg.toFixed(3)} <span class="text-xs font-semibold">kg</span></div>
+              <div class="text-[10px] text-amber-800 mt-0.5">Daily Req: ${dailyReq.requiredKg.toFixed(3)} kg</div>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+              <div class="text-[10px] font-bold uppercase text-emerald-900">Est. Udang Balance</div>
+              <div class="text-base font-extrabold text-emerald-800 mt-0.5">${m.balanceQty.toLocaleString()} <span class="text-xs font-semibold">pcs</span></div>
+              <div class="text-[10px] text-emerald-800 mt-0.5">Intake: ${m.intakeQty.toLocaleString()} pcs</div>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-cyan-50/70 border border-cyan-200">
+              <div class="text-[10px] font-bold uppercase text-cyan-900">Survive % (Harvest/Intake)</div>
+              <div class="text-base font-extrabold text-cyan-800 mt-0.5">${m.harvestSurvivalPct.toFixed(1)}%</div>
+              <div class="text-[10px] text-cyan-800 mt-0.5">Harvested: ${m.totalHarvestQty.toLocaleString()} pcs (${m.totalHarvestKg.toFixed(2)} kg)</div>
+            </div>
+          </div>
         </div>
       `;
     }
 
-    function refreshPondSummaryView() {
-      const body = document.getElementById('summary-subview-body');
-      if (body) body.innerHTML = buildPondSummaryCardHTML();
-    }
-
-    function sharePondSummaryToWhatsApp(pondId) {
+    function sharePondSummaryWhatsApp(pondId) {
       const pond = getPondById(pondId);
       if (!pond) return;
-      const cycle = getCycleById(pond.cycleId);
       const m = getPondCalculatedMetrics(pond);
-      const effectiveAge = getEffectivePondAgeDays(pond);
-
-      const text =
+      const age = getEffectivePondAgeDays(pond);
+      const cycle = getCycleById(pond.cycleId);
+      const msg =
         `*UDANG GALAH POND SUMMARY*\n` +
         `Cycle: ${cycle.name}\n` +
-        `Pond: *${pond.pondNo}* (${pond.stage} | ${pond.status})\n` +
-        `Pond Size & Density: ${pond.sizeM2} m² (${m.densityPerM2.toFixed(1)} prawn/m²)\n` +
-        `Age / Avg Weight: ${effectiveAge} days / ${pond.avgWeightG} g\n` +
-        `Current Feeds Intake: *${m.totalFeedKg.toFixed(3)} kg*\n` +
-        `Stocking Intake: ${m.intakeQty.toLocaleString()} pcs\n` +
-        `Total Harvest: ${m.totalHarvestQty.toLocaleString()} pcs (${m.totalHarvestKg.toFixed(2)} kg)\n` +
-        `Est. Udang QTY Balance: *${m.balanceQty.toLocaleString()} pcs*\n` +
-        `Survive Percentage (Harvest/Intake): *${m.harvestSurvivalPct.toFixed(1)}%*`;
-
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+        `Pond: ${pond.pondNo} (${pond.stage} • Day ${age})\n` +
+        `Status: ${pond.status}\n` +
+        `Pond Density: ${m.densityPerM2.toFixed(2)} prawn/m² (${pond.sizeM2} m²)\n` +
+        `Intake Qty: ${m.intakeQty.toLocaleString()} pcs\n` +
+        `Current Feeds Intake: ${m.totalFeedKg.toFixed(3)} kg\n` +
+        `Harvested: ${m.totalHarvestKg.toFixed(2)} kg (${m.totalHarvestQty.toLocaleString()} pcs)\n` +
+        `Est. Udang Balance: ${m.balanceQty.toLocaleString()} pcs\n` +
+        `Survive % (Harvest/Intake): ${m.harvestSurvivalPct.toFixed(1)}%`;
+      openWhatsAppWithText(msg);
     }
 
-    function buildExecutiveReportHTML() {
-      if (execFilterCycle !== 'ALL' && !appState.cycles.some(c => c.id === execFilterCycle)) {
-        execFilterCycle = 'ALL';
+    function getFilteredSortedExecutiveRows() {
+      let ponds = [...appState.ponds];
+      if (execFilterCycle !== 'ALL') {
+        ponds = ponds.filter(p => p.cycleId === execFilterCycle);
+      }
+      if (execFilterPondNo !== 'ALL') {
+        ponds = ponds.filter(p => p.pondNo === execFilterPondNo);
       }
 
-      const cycleScopedPonds = appState.ponds.filter(p =>
-        execFilterCycle === 'ALL' || p.cycleId === execFilterCycle
-      );
-
-      const availablePondNos = [...new Set(cycleScopedPonds.map(p => p.pondNo))].sort((a, b) =>
-        a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
-      );
-
-      if (execFilterPondNo !== 'ALL' && !availablePondNos.includes(execFilterPondNo)) {
-        execFilterPondNo = 'ALL';
-      }
-
-      const filteredPonds = cycleScopedPonds.filter(p =>
-        execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo
-      );
-
-      let rows = filteredPonds.map(pond => ({
-        pond,
-        cycle: getCycleById(pond.cycleId),
-        metrics: getPondCalculatedMetrics(pond),
-        effectiveAge: getEffectivePondAgeDays(pond)
+      const rows = ponds.map(p => ({
+        pond: p,
+        cycle: getCycleById(p.cycleId),
+        metrics: getPondCalculatedMetrics(p),
+        age: getEffectivePondAgeDays(p)
       }));
 
       rows.sort((a, b) => {
-        if (execSortBy === 'pond_az') {
-          return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
-        }
-        if (execSortBy === 'harvest_desc') {
-          return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
-        }
-        if (execSortBy === 'feeds_desc') {
-          return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
-        }
-        if (execSortBy === 'intake_desc') {
-          return b.metrics.intakeQty - a.metrics.intakeQty;
-        }
-        if (execSortBy === 'balance_desc') {
-          return b.metrics.balanceQty - a.metrics.balanceQty;
-        }
-        const cycCmp = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true, sensitivity: 'base' });
-        if (cycCmp !== 0) return cycCmp;
-        return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
+        if (execSortBy === 'pond_asc') return a.pond.pondNo.localeCompare(b.pond.pondNo);
+        if (execSortBy === 'harvest_desc') return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
+        if (execSortBy === 'feeds_desc') return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
+        if (execSortBy === 'intake_desc') return b.metrics.intakeQty - a.metrics.intakeQty;
+        if (execSortBy === 'balance_desc') return b.metrics.balanceQty - a.metrics.balanceQty;
+        const cCmp = a.cycle.name.localeCompare(b.cycle.name);
+        return cCmp !== 0 ? cCmp : a.pond.pondNo.localeCompare(b.pond.pondNo);
       });
 
-      const totals = rows.reduce((acc, r) => {
-        acc.intake += r.metrics.intakeQty;
-        acc.feeds += r.metrics.totalFeedKg;
-        acc.harvestKg += r.metrics.totalHarvestKg;
-        acc.harvestQty += r.metrics.totalHarvestQty;
-        acc.balance += r.metrics.balanceQty;
-        return acc;
-      }, { intake: 0, feeds: 0, harvestKg: 0, harvestQty: 0, balance: 0 });
+      return rows;
+    }
+
+    function renderExecutiveReportSubView() {
+      const uniquePondNos = [...new Set(
+        appState.ponds
+          .filter(p => execFilterCycle === 'ALL' || p.cycleId === execFilterCycle)
+          .map(p => p.pondNo)
+      )];
+
+      if (execFilterPondNo !== 'ALL' && !uniquePondNos.includes(execFilterPondNo)) {
+        execFilterPondNo = 'ALL';
+      }
+
+      const rows = getFilteredSortedExecutiveRows();
+      const totalIntake = rows.reduce((s, r) => s + r.metrics.intakeQty, 0);
+      const totalFeeds = rows.reduce((s, r) => s + r.metrics.totalFeedKg, 0);
+      const totalHarvestKg = rows.reduce((s, r) => s + r.metrics.totalHarvestKg, 0);
+      const totalBalance = rows.reduce((s, r) => s + r.metrics.balanceQty, 0);
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 space-y-4">
-          <div class="flex items-center justify-between">
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+          <div class="flex items-center justify-between gap-2">
             <div>
               <h2 class="text-base font-extrabold text-slate-900">Executive Report</h2>
-              <p class="text-xs text-slate-500">Filter/Sort by Cycle & Pond No. • Tap any row for Harvest Details</p>
+              <p class="text-[11px] text-slate-500">Tap any row to inspect Harvest Details</p>
             </div>
-            <button onclick="shareExecutiveReportToWhatsApp()"
-              class="px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-2xs shrink-0">
-              <i class="fa-brands fa-whatsapp text-sm"></i><span>Share</span>
+            <button onclick="shareExecutiveReportWhatsApp()"
+              class="px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow flex items-center gap-1.5">
+              <i class="fa-brands fa-whatsapp text-sm"></i>
+              <span>Share</span>
             </button>
           </div>
 
-          <!-- Cycle, Pond No. & Sort Controls -->
-          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <!-- Filter & Sort Controls (Cycle, Pond No., Sort By) -->
+          <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">1. Select Cycle</label>
-              <select onchange="onExecFilterCycleChange(this.value)"
-                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
-                <option value="ALL" ${execFilterCycle === 'ALL' ? 'selected' : ''}>All Cycles (${appState.cycles.length})</option>
-                ${appState.cycles.map(c => `
-                  <option value="${c.id}" ${execFilterCycle === c.id ? 'selected' : ''}>${c.name}</option>
-                `).join('')}
+              <label class="block text-[9px] font-extrabold uppercase text-slate-500 mb-1">1. Cycle</label>
+              <select onchange="execFilterCycle=this.value; execFilterPondNo='ALL'; renderActiveView();"
+                class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-[11px] font-extrabold">
+                <option value="ALL" ${execFilterCycle === 'ALL' ? 'selected' : ''}>All Cycles</option>
+                ${appState.cycles.map(c => `<option value="${c.id}" ${execFilterCycle === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
               </select>
             </div>
-
             <div>
-              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">2. Select Pond No.</label>
-              <select onchange="onExecFilterPondChange(this.value)"
-                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
-                <option value="ALL" ${execFilterPondNo === 'ALL' ? 'selected' : ''}>All Ponds (${availablePondNos.length})</option>
-                ${availablePondNos.map(no => `
-                  <option value="${no}" ${execFilterPondNo === no ? 'selected' : ''}>${no}</option>
-                `).join('')}
+              <label class="block text-[9px] font-extrabold uppercase text-slate-500 mb-1">2. Pond No.</label>
+              <select onchange="execFilterPondNo=this.value; renderActiveView();"
+                class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-[11px] font-extrabold">
+                <option value="ALL" ${execFilterPondNo === 'ALL' ? 'selected' : ''}>All Ponds</option>
+                ${uniquePondNos.map(no => `<option value="${no}" ${execFilterPondNo === no ? 'selected' : ''}>${no}</option>`).join('')}
               </select>
             </div>
-
             <div>
-              <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">3. Sort By</label>
-              <select onchange="onExecSortChange(this.value)"
-                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
-                <option value="cycle_pond" ${execSortBy === 'cycle_pond' ? 'selected' : ''}>Cycle & Pond No.</option>
-                <option value="pond_az" ${execSortBy === 'pond_az' ? 'selected' : ''}>Pond No. (A–Z)</option>
+              <label class="block text-[9px] font-extrabold uppercase text-slate-500 mb-1">3. Sort By</label>
+              <select onchange="execSortBy=this.value; renderActiveView();"
+                class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-[11px] font-extrabold">
+                <option value="cycle_pond" ${execSortBy === 'cycle_pond' ? 'selected' : ''}>Cycle & Pond</option>
+                <option value="pond_asc" ${execSortBy === 'pond_asc' ? 'selected' : ''}>Pond No. (A–Z)</option>
                 <option value="harvest_desc" ${execSortBy === 'harvest_desc' ? 'selected' : ''}>Highest Harvest</option>
                 <option value="feeds_desc" ${execSortBy === 'feeds_desc' ? 'selected' : ''}>Highest Feeds</option>
                 <option value="intake_desc" ${execSortBy === 'intake_desc' ? 'selected' : ''}>Highest Intake</option>
@@ -2616,23 +2580,23 @@
             </div>
           </div>
 
-          <!-- Top Totals Strip -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-              <div class="text-[10px] font-bold uppercase text-slate-500">Total Intake</div>
-              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${totals.intake.toLocaleString()}</div>
+          <!-- 4 Executive KPI Cards -->
+          <div class="grid grid-cols-4 gap-2">
+            <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <div class="text-[9px] font-extrabold uppercase text-slate-500">Total Intake</div>
+              <div class="text-sm font-extrabold text-slate-900 mt-0.5">${totalIntake.toLocaleString()}</div>
             </div>
-            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200">
-              <div class="text-[10px] font-bold uppercase text-amber-800">Total Feeds</div>
-              <div class="text-sm font-extrabold text-amber-900 mt-0.5">${totals.feeds.toFixed(3)} kg</div>
+            <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200">
+              <div class="text-[9px] font-extrabold uppercase text-amber-800">Total Feeds</div>
+              <div class="text-sm font-extrabold text-amber-700 mt-0.5">${totalFeeds.toFixed(3)} kg</div>
             </div>
-            <div class="p-3 rounded-2xl bg-cyan-50 border border-cyan-200">
-              <div class="text-[10px] font-bold uppercase text-cyan-800">Total Harvest</div>
-              <div class="text-sm font-extrabold text-cyan-900 mt-0.5">${totals.harvestKg.toFixed(2)} kg</div>
+            <div class="p-2.5 rounded-2xl bg-cyan-50 border border-cyan-200">
+              <div class="text-[9px] font-extrabold uppercase text-cyan-800">Total Harvest</div>
+              <div class="text-sm font-extrabold text-cyan-700 mt-0.5">${totalHarvestKg.toFixed(2)} kg</div>
             </div>
-            <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
-              <div class="text-[10px] font-bold uppercase text-emerald-800">Est. Balance</div>
-              <div class="text-sm font-extrabold text-emerald-900 mt-0.5">${totals.balance.toLocaleString()}</div>
+            <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <div class="text-[9px] font-extrabold uppercase text-emerald-800">Est. Balance</div>
+              <div class="text-sm font-extrabold text-emerald-700 mt-0.5">${totalBalance.toLocaleString()}</div>
             </div>
           </div>
 
@@ -2647,289 +2611,162 @@
                   <th class="p-2.5 text-right">Feeds (kg)</th>
                   <th class="p-2.5 text-right">Harvest</th>
                   <th class="p-2.5 text-right">Balance</th>
-                  <th class="p-2 text-center w-7"></th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-200">
+              <tbody class="divide-y divide-slate-100">
                 ${rows.length === 0 ? `
-                  <tr><td colspan="7" class="p-6 text-center text-slate-400">No ponds match selected Cycle & Pond filter.</td></tr>
-                ` : rows.map(({ pond, cycle, metrics, effectiveAge }) => `
-                  <tr onclick="openPondHarvestDetailsModal('${pond.id}')"
-                    class="cursor-pointer hover:bg-cyan-50/70 active:bg-cyan-100/70 transition group"
-                    title="Tap to view ${pond.pondNo} Harvest Details">
+                  <tr><td colspan="6" class="p-4 text-center text-slate-500 font-semibold">No matching ponds found</td></tr>
+                ` : rows.map(r => `
+                  <tr onclick="openPondHarvestDetailsModal('${r.pond.id}')"
+                    class="hover:bg-emerald-50/70 active:bg-emerald-100/70 cursor-pointer transition">
                     <td class="p-2.5">
-                      <div class="font-bold text-slate-900">${cycle.name}</div>
-                      <div class="text-[10px] text-slate-500">${cycle.status}</div>
+                      <div class="font-extrabold text-slate-900">${r.cycle.name}</div>
+                      <div class="text-[10px] text-slate-500">${r.cycle.status}</div>
                     </td>
                     <td class="p-2.5">
-                      <div class="font-extrabold text-emerald-800 group-hover:text-cyan-800 underline decoration-dotted underline-offset-2">${pond.pondNo}</div>
-                      <div class="text-[10px] text-slate-500">${pond.stage} • ${effectiveAge}d</div>
+                      <div class="font-extrabold text-emerald-800 flex items-center gap-1">
+                        <span>${r.pond.pondNo}</span>
+                        <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
+                      </div>
+                      <div class="text-[10px] text-slate-500">${r.pond.stage} • ${r.age}d</div>
                     </td>
-                    <td class="p-2.5 text-right font-semibold">${metrics.intakeQty.toLocaleString()}</td>
-                    <td class="p-2.5 text-right font-bold text-amber-700">${metrics.totalFeedKg.toFixed(3)}</td>
+                    <td class="p-2.5 text-right font-bold text-slate-800">${r.metrics.intakeQty.toLocaleString()}</td>
+                    <td class="p-2.5 text-right font-extrabold text-amber-700">${r.metrics.totalFeedKg.toFixed(3)}</td>
                     <td class="p-2.5 text-right">
-                      <div class="font-bold text-cyan-700">${metrics.totalHarvestKg.toFixed(2)} kg</div>
-                      <div class="text-[10px] text-slate-500">${metrics.totalHarvestQty.toLocaleString()} pcs</div>
+                      <div class="font-extrabold text-cyan-700">${r.metrics.totalHarvestKg.toFixed(2)} kg</div>
+                      <div class="text-[10px] text-slate-500">${r.metrics.totalHarvestQty.toLocaleString()} pcs</div>
                     </td>
-                    <td class="p-2.5 text-right font-extrabold text-slate-900">${metrics.balanceQty.toLocaleString()}</td>
-                    <td class="p-2 text-center text-slate-400 group-hover:text-cyan-700">
-                      <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                    </td>
+                    <td class="p-2.5 text-right font-extrabold text-slate-900">${r.metrics.balanceQty.toLocaleString()}</td>
                   </tr>
                 `).join('')}
               </tbody>
             </table>
           </div>
-          <div class="text-[11px] text-slate-400 text-center">
-            <i class="fa-solid fa-hand-pointer mr-1 text-cyan-600"></i>Tap any pond row above to inspect detailed Harvest records
-          </div>
         </div>
       `;
-    }
-
-    function onExecFilterCycleChange(cycleId) {
-      execFilterCycle = cycleId;
-      execFilterPondNo = 'ALL';
-      const body = document.getElementById('summary-subview-body');
-      if (body) body.innerHTML = buildExecutiveReportHTML();
-    }
-
-    function onExecFilterPondChange(pondNo) {
-      execFilterPondNo = pondNo;
-      const body = document.getElementById('summary-subview-body');
-      if (body) body.innerHTML = buildExecutiveReportHTML();
-    }
-
-    function onExecSortChange(sortBy) {
-      execSortBy = sortBy;
-      const body = document.getElementById('summary-subview-body');
-      if (body) body.innerHTML = buildExecutiveReportHTML();
     }
 
     function openPondHarvestDetailsModal(pondId) {
       const pond = getPondById(pondId);
       if (!pond) return;
-
       const cycle = getCycleById(pond.cycleId);
-      const metrics = getPondCalculatedMetrics(pond);
-      const effectiveAge = getEffectivePondAgeDays(pond);
-      const harvestLogs = appState.logs
-        .filter(l => l.type === 'harvest' && l.pondId === pond.id)
-        .sort((a, b) => new Date(b.date) - new Date(a.date));
+      const m = getPondCalculatedMetrics(pond);
+      const age = getEffectivePondAgeDays(pond);
+      const harvestLogs = appState.logs.filter(l => l.type === 'harvest' && l.pondId === pond.id);
 
       const modal = document.getElementById('harvest-details-modal');
       const content = document.getElementById('harvest-details-modal-content');
       if (!modal || !content) return;
 
       content.innerHTML = `
-        <!-- Sticky Modal Header -->
-        <div class="flex items-center justify-between sticky top-0 bg-white pb-3 border-b border-slate-100 z-10">
-          <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-2xl bg-cyan-100 text-cyan-700 flex items-center justify-center shrink-0">
-              <i class="fa-solid fa-basket-shopping text-lg"></i>
-            </div>
-            <div>
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-extrabold text-slate-900">${pond.pondNo} — Harvest Details</h3>
-                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">${cycle.name}</span>
-              </div>
-              <p class="text-[11px] text-slate-500">${pond.stage} • Age: ${effectiveAge} Days • Size: ${pond.sizeM2} m²</p>
-            </div>
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase text-cyan-700">${cycle.name} • ${pond.stage} (Day ${age})</div>
+            <h3 class="text-base font-extrabold text-slate-900">${pond.pondNo} — Harvest Details</h3>
           </div>
           <button onclick="closeModal('harvest-details-modal')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
 
-        <!-- Summary Metrics Grid -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-            <div class="text-[10px] font-bold uppercase text-slate-500">Intake Qty</div>
-            <div class="text-sm font-extrabold text-slate-900 mt-0.5">${metrics.intakeQty.toLocaleString()} pcs</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="text-[9px] font-bold uppercase text-slate-500">Intake</div>
+            <div class="text-xs font-extrabold text-slate-900 mt-0.5">${m.intakeQty.toLocaleString()}</div>
           </div>
-          <div class="p-3 rounded-2xl bg-cyan-50 border border-cyan-200">
-            <div class="text-[10px] font-bold uppercase text-cyan-800">Total Harvest</div>
-            <div class="text-sm font-extrabold text-cyan-900 mt-0.5">${metrics.totalHarvestKg.toFixed(2)} kg</div>
-            <div class="text-[10px] font-semibold text-cyan-700">${metrics.totalHarvestQty.toLocaleString()} pcs</div>
+          <div class="p-2.5 rounded-2xl bg-cyan-50 border border-cyan-200">
+            <div class="text-[9px] font-bold uppercase text-cyan-800">Total Harvest</div>
+            <div class="text-xs font-extrabold text-cyan-800 mt-0.5">${m.totalHarvestKg.toFixed(2)} kg</div>
+            <div class="text-[9px] text-cyan-700">${m.totalHarvestQty.toLocaleString()} pcs</div>
           </div>
-          <div class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200">
-            <div class="text-[10px] font-bold uppercase text-indigo-800">Survive %</div>
-            <div class="text-sm font-extrabold text-indigo-900 mt-0.5">${metrics.harvestSurvivalPct.toFixed(1)}%</div>
+          <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+            <div class="text-[9px] font-bold uppercase text-emerald-800">Survive %</div>
+            <div class="text-xs font-extrabold text-emerald-800 mt-0.5">${m.harvestSurvivalPct.toFixed(1)}%</div>
           </div>
-          <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
-            <div class="text-[10px] font-bold uppercase text-emerald-800">Est. Balance</div>
-            <div class="text-sm font-extrabold text-emerald-900 mt-0.5">${metrics.balanceQty.toLocaleString()} pcs</div>
+          <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200">
+            <div class="text-[9px] font-bold uppercase text-amber-800">Est. Balance</div>
+            <div class="text-xs font-extrabold text-amber-900 mt-0.5">${m.balanceQty.toLocaleString()}</div>
           </div>
         </div>
 
-        <!-- Chronological Harvest Records -->
         <div class="space-y-2.5">
-          <div class="flex items-center justify-between">
-            <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-              Harvest Weighing History (${harvestLogs.length})
-            </h4>
-            <span class="text-[11px] text-slate-500 font-semibold">Rate: 1 kg = 20 pcs</span>
-          </div>
-
+          <div class="text-xs font-extrabold text-slate-800">Harvest Weighing Records (${harvestLogs.length})</div>
           ${harvestLogs.length === 0 ? `
-            <div class="p-8 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-1.5">
-              <div class="w-10 h-10 rounded-full bg-slate-200/80 text-slate-500 flex items-center justify-center mx-auto">
-                <i class="fa-solid fa-box-open"></i>
-              </div>
-              <div class="text-xs font-extrabold text-slate-700">No Harvest Records Yet</div>
-              <p class="text-[11px] text-slate-500">Harvest entries submitted for ${pond.pondNo} (${cycle.name}) will appear here with full bakul breakdowns.</p>
+            <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs font-semibold text-slate-500">
+              No harvest logs recorded for ${pond.pondNo} yet.
             </div>
-          ` : harvestLogs.map((log, idx) => {
-            const bakulArr = Array.isArray(log.bakuls) ? log.bakuls : [];
-            const emptyTare = Number(log.emptyBakulKg) || 0;
-            const totalGross = bakulArr.reduce((s, w) => s + (Number(w) || 0), 0);
-            const totalTare = bakulArr.length * emptyTare;
-
-            return `
-              <div class="p-3.5 rounded-2xl bg-cyan-50/40 border border-cyan-200 space-y-2.5">
-                <div class="flex items-center justify-between border-b border-cyan-100 pb-2">
-                  <div class="flex items-center gap-2">
-                    <span class="px-2.5 py-0.5 rounded-full bg-cyan-700 text-white text-[10px] font-extrabold">
-                      Harvest #${harvestLogs.length - idx}
-                    </span>
-                    <span class="text-xs font-extrabold text-slate-900">${log.date}</span>
-                  </div>
-                  <span class="text-[10px] font-mono text-slate-400">${log.id}</span>
-                </div>
-
-                <!-- Per-Bakul Gross Weights Breakdown -->
-                <div class="space-y-1">
-                  <div class="text-[10px] font-extrabold uppercase text-slate-500">
-                    Bakul Breakdown (${bakulArr.length} Bakul • Empty Tare: ${emptyTare.toFixed(2)} kg each)
-                  </div>
-                  <div class="flex flex-wrap gap-1.5">
-                    ${bakulArr.map((g, bIdx) => {
-                      const netB = Math.max(0, Number(g) - emptyTare);
-                      return `
-                        <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800">
-                          #${bIdx + 1}: <span class="text-slate-500">${Number(g).toFixed(2)}kg</span> → <b class="text-cyan-800">${netB.toFixed(2)}kg</b>
-                        </span>
-                      `;
-                    }).join('')}
-                  </div>
-                </div>
-
-                <!-- Harvest Record Totals -->
-                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-cyan-100 text-center bg-white/80 rounded-xl p-2">
-                  <div>
-                    <div class="text-[10px] font-bold text-slate-500">Gross / Tare</div>
-                    <div class="text-xs font-extrabold text-slate-800">${totalGross.toFixed(2)} / ${totalTare.toFixed(2)} kg</div>
-                  </div>
-                  <div class="border-x border-slate-200">
-                    <div class="text-[10px] font-bold text-cyan-700">Net Weight</div>
-                    <div class="text-xs font-extrabold text-cyan-900">${Number(log.totalNetKg).toFixed(2)} kg</div>
-                  </div>
-                  <div>
-                    <div class="text-[10px] font-bold text-amber-700">Est. Qty</div>
-                    <div class="text-xs font-extrabold text-amber-900">${Number(log.estimatedQty).toLocaleString()} pcs</div>
-                  </div>
-                </div>
+          ` : harvestLogs.map((h, i) => `
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-slate-900">#${i + 1} • ${h.date}</span>
+                <span class="text-xs font-extrabold text-cyan-700">${Number(h.totalNetKg).toFixed(2)} kg (${Number(h.estimatedQty).toLocaleString()} pcs)</span>
               </div>
-            `;
-          }).join('')}
+              <div class="text-[11px] text-slate-600">
+                Bakuls: <span class="font-bold">${h.bakuls?.length || 0}</span> • Tare: <span class="font-bold">${Number(h.emptyBakulKg).toFixed(2)} kg</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-500">
+                Gross: ${(h.bakuls || []).map(b => Number(b).toFixed(2) + 'kg').join(', ')}
+              </div>
+            </div>
+          `).join('')}
         </div>
 
-        <!-- Bottom Action Buttons -->
-        <div class="flex gap-2 pt-2 border-t border-slate-100">
-          <button onclick="sharePondHarvestDetailsToWhatsApp('${pond.id}')"
-            class="flex-1 py-3 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs shadow flex items-center justify-center gap-2">
-            <i class="fa-brands fa-whatsapp text-base"></i>
-            <span>Share Harvest Details</span>
-          </button>
-          <button onclick="closeModal('harvest-details-modal')"
-            class="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs">
-            Close
-          </button>
-        </div>
+        <button onclick="sharePondHarvestDetailsWhatsApp('${pond.id}')"
+          class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow flex items-center justify-center gap-2">
+          <i class="fa-brands fa-whatsapp text-sm"></i>
+          <span>Share Harvest Details to WhatsApp</span>
+        </button>
       `;
 
       modal.classList.remove('hidden');
     }
 
-    function sharePondHarvestDetailsToWhatsApp(pondId) {
+    function sharePondHarvestDetailsWhatsApp(pondId) {
       const pond = getPondById(pondId);
       if (!pond) return;
       const cycle = getCycleById(pond.cycleId);
       const m = getPondCalculatedMetrics(pond);
-      const effectiveAge = getEffectivePondAgeDays(pond);
-      const harvestLogs = appState.logs
-        .filter(l => l.type === 'harvest' && l.pondId === pond.id)
-        .sort((a, b) => new Date(a.date) - new Date(b.date));
+      const harvestLogs = appState.logs.filter(l => l.type === 'harvest' && l.pondId === pond.id);
 
-      let msg =
-        `*UDANG GALAH HARVEST DETAILS*\n` +
-        `Cycle: ${cycle.name}\n` +
-        `Pond: *${pond.pondNo}* (${pond.stage} • ${effectiveAge}d)\n` +
-        `Intake Qty: ${m.intakeQty.toLocaleString()} pcs\n` +
-        `Total Harvest: *${m.totalHarvestKg.toFixed(2)} kg* (${m.totalHarvestQty.toLocaleString()} pcs)\n` +
-        `Survive %: *${m.harvestSurvivalPct.toFixed(1)}%*\n` +
-        `Est. Balance: *${m.balanceQty.toLocaleString()} pcs*\n\n`;
+      const lines = harvestLogs.map((h, idx) =>
+        `${idx + 1}. ${h.date}: ${Number(h.totalNetKg).toFixed(2)} kg (${Number(h.estimatedQty).toLocaleString()} pcs, ${h.bakuls?.length || 0} bakuls)`
+      ).join('\n');
 
-      if (harvestLogs.length === 0) {
-        msg += `_No harvest batches recorded yet._`;
-      } else {
-        msg += `*Harvest Batches (${harvestLogs.length}):*\n`;
-        harvestLogs.forEach((h, i) => {
-          const bakulList = (h.bakuls || []).map(b => `${Number(b).toFixed(2)}kg`).join(', ');
-          msg += `${i + 1}. [${h.date}] Net: *${Number(h.totalNetKg).toFixed(2)} kg* (${Number(h.estimatedQty).toLocaleString()} pcs) | Bakuls (${h.bakuls?.length || 0}, Tare ${Number(h.emptyBakulKg).toFixed(2)}kg): ${bakulList}\n`;
-        });
-      }
-
-      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+      const msg =
+        `*HARVEST DETAILS - ${pond.pondNo} (${cycle.name})*\n` +
+        `Intake: ${m.intakeQty.toLocaleString()} pcs\n` +
+        `Total Harvest: ${m.totalHarvestKg.toFixed(2)} kg (${m.totalHarvestQty.toLocaleString()} pcs)\n` +
+        `Survive %: ${m.harvestSurvivalPct.toFixed(1)}%\n` +
+        `Est. Balance: ${m.balanceQty.toLocaleString()} pcs\n\n` +
+        `*Weighing History:*\n${lines || 'No harvests yet'}`;
+      openWhatsAppWithText(msg);
     }
 
-    function shareExecutiveReportToWhatsApp() {
-      const cycleScopedPonds = appState.ponds.filter(p =>
-        execFilterCycle === 'ALL' || p.cycleId === execFilterCycle
-      );
-      const filteredPonds = cycleScopedPonds.filter(p =>
-        execFilterPondNo === 'ALL' || p.pondNo === execFilterPondNo
-      );
+    function shareExecutiveReportWhatsApp() {
+      const rows = getFilteredSortedExecutiveRows();
+      const body = rows.map(r =>
+        `• ${r.cycle.name} | ${r.pond.pondNo}: Intake ${r.metrics.intakeQty.toLocaleString()}, Feed ${r.metrics.totalFeedKg.toFixed(3)}kg, Harv ${r.metrics.totalHarvestKg.toFixed(2)}kg, Bal ${r.metrics.balanceQty.toLocaleString()}`
+      ).join('\n');
+      openWhatsAppWithText(`*UDANG GALAH EXECUTIVE REPORT*\n${body}`);
+    }
 
-      let rows = filteredPonds.map(p => ({
-        pond: p,
-        cycle: getCycleById(p.cycleId),
-        metrics: getPondCalculatedMetrics(p)
-      }));
-
-      rows.sort((a, b) => {
-        if (execSortBy === 'pond_az') return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
-        if (execSortBy === 'harvest_desc') return b.metrics.totalHarvestKg - a.metrics.totalHarvestKg;
-        if (execSortBy === 'feeds_desc') return b.metrics.totalFeedKg - a.metrics.totalFeedKg;
-        if (execSortBy === 'intake_desc') return b.metrics.intakeQty - a.metrics.intakeQty;
-        if (execSortBy === 'balance_desc') return b.metrics.balanceQty - a.metrics.balanceQty;
-        const cycCmp = a.cycle.name.localeCompare(b.cycle.name, undefined, { numeric: true, sensitivity: 'base' });
-        if (cycCmp !== 0) return cycCmp;
-        return a.pond.pondNo.localeCompare(b.pond.pondNo, undefined, { numeric: true, sensitivity: 'base' });
-      });
-
-      const cycleTitle = execFilterCycle === 'ALL' ? 'All Cycles' : getCycleById(execFilterCycle).name;
-      const pondTitle = execFilterPondNo === 'ALL' ? 'All Ponds' : execFilterPondNo;
-
-      let msg = `*EXECUTIVE REPORT — UDANG GALAH FARM*\nDate: ${todayDateISO()}\nFilter: ${cycleTitle} • ${pondTitle}\n\n`;
-      rows.forEach(({ pond, cycle, metrics }) => {
-        msg += `• *${pond.pondNo}* (${cycle.name})\n  Intake: ${metrics.intakeQty.toLocaleString()} | Feeds: ${metrics.totalFeedKg.toFixed(3)}kg | Harvest: ${metrics.totalHarvestKg.toFixed(2)}kg (${metrics.totalHarvestQty.toLocaleString()} pcs) | Balance: ${metrics.balanceQty.toLocaleString()}\n`;
-      });
-      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    function openWhatsAppWithText(text) {
+      const encoded = encodeURIComponent(text);
+      window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener');
     }
 
     // -------------------------------------------------------------------------
-    // USER TAB 6: MY LOGS (VIEW, AMEND & DELETE WITH PASSWORD PROTECTION)
+    // USER TAB 6: MY LOGS PAGE (VIEW, PASSWORD-PROTECTED AMEND & DELETE)
     // -------------------------------------------------------------------------
     function renderUserLogsView() {
       const filteredLogs = appState.logs.filter(l => {
+        const cycleOk = activeCycleFilter === 'ALL' || l.cycleId === activeCycleFilter;
         const typeOk = logFilterType === 'all' || l.type === logFilterType;
-        const cycleOk = activeCycleFilter === 'ALL' || !l.cycleId || l.cycleId === activeCycleFilter;
-        return typeOk && cycleOk;
+        return cycleOk && typeOk;
       });
 
-      const filterPills = [
-        { id: 'all', label: 'All' },
+      const filters = [
+        { id: 'all', label: 'All Logs' },
         { id: 'sampling', label: 'Sampling' },
         { id: 'feeding', label: 'Feeding' },
         { id: 'harvest', label: 'Harvest' },
@@ -2937,111 +2774,114 @@
       ];
 
       return `
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 space-y-3.5">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-base font-extrabold text-slate-900">My Logs</h2>
-              <p class="text-[11px] text-slate-500">View previous reports • Amend or delete protected by password</p>
+        <div class="space-y-3.5">
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">My Activity Logs</h2>
+                <p class="text-[11px] text-slate-500">Amend & Delete require Supervisor Password</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-[10px] font-extrabold">${filteredLogs.length} Records</span>
             </div>
-            <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-extrabold">${filteredLogs.length} Records</span>
+
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              ${filters.map(f => `
+                <button onclick="logFilterType='${f.id}'; renderActiveView();"
+                  class="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition ${
+                    logFilterType === f.id
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }">
+                  ${f.label}
+                </button>
+              `).join('')}
+            </div>
           </div>
 
-          <!-- Filter Pills -->
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            ${filterPills.map(p => `
-              <button onclick="setLogTypeFilter('${p.id}')"
-                class="shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
-                  logFilterType === p.id
-                    ? 'bg-emerald-700 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }">
-                ${p.label}
-              </button>
-            `).join('')}
-          </div>
-
-          <!-- Logs List -->
           <div class="space-y-2.5">
             ${filteredLogs.length === 0 ? `
-              <div class="p-8 text-center text-xs text-slate-400">No log entries found for this filter.</div>
-            ` : filteredLogs.map(log => buildLogItemCardHTML(log)).join('')}
+              <div class="bg-white rounded-3xl p-6 text-center border border-slate-200 text-xs font-semibold text-slate-500">
+                No activity logs found for this filter.
+              </div>
+            ` : filteredLogs.map(log => renderSingleLogCardHTML(log)).join('')}
           </div>
         </div>
       `;
     }
 
-    function setLogTypeFilter(type) {
-      logFilterType = type;
-      renderActiveView();
-    }
-
-    function buildLogItemCardHTML(log) {
+    function renderSingleLogCardHTML(log) {
       const pond = log.pondId ? getPondById(log.pondId) : null;
-      const cycle = log.cycleId ? getCycleById(log.cycleId) : (pond ? getCycleById(pond.cycleId) : null);
+      const cycle = log.cycleId ? getCycleById(log.cycleId) : null;
 
-      const meta = {
-        sampling: { badge: 'bg-emerald-100 text-emerald-800', icon: 'fa-scale-balanced', title: 'Weight Sampling' },
-        feeding: { badge: 'bg-amber-100 text-amber-800', icon: 'fa-wheat-awn', title: 'Daily Feeding' },
-        harvest: { badge: 'bg-cyan-100 text-cyan-800', icon: 'fa-basket-shopping', title: 'Harvest' },
-        sales: { badge: 'bg-indigo-100 text-indigo-800', icon: 'fa-truck-fast', title: 'Sales Dispatch' }
-      }[log.type] || { badge: 'bg-slate-100 text-slate-800', icon: 'fa-file', title: 'Record' };
+      const badges = {
+        sampling: { bg: 'bg-emerald-100 text-emerald-800', icon: 'fa-scale-balanced', title: 'Weight Sampling' },
+        feeding: { bg: 'bg-amber-100 text-amber-800', icon: 'fa-bowl-food', title: 'Daily Feeding' },
+        harvest: { bg: 'bg-cyan-100 text-cyan-800', icon: 'fa-basket-shopping', title: 'Pond Harvest' },
+        sales: { bg: 'bg-indigo-100 text-indigo-800', icon: 'fa-truck-fast', title: 'Sales Dispatch' }
+      };
+      const meta = badges[log.type] || badges.sampling;
 
-      let bodyHtml = '';
+      let detailsHtml = '';
       if (log.type === 'sampling') {
-        bodyHtml = `Net Weight: <b>${Number(log.netWeightKg).toFixed(2)} kg</b> (${log.sampledQty} pcs) • Avg Weight: <b class="text-emerald-700">${Number(log.avgWeightG).toFixed(2)} g</b>`;
+        detailsHtml = `Net: <b>${Number(log.netWeightKg).toFixed(2)} kg</b> • Sample: <b>${log.sampledQty} pcs</b> • Avg Weight: <b class="text-emerald-700">${Number(log.avgWeightG).toFixed(2)} g</b>`;
       } else if (log.type === 'feeding') {
-        bodyHtml = `${log.feedCode}: <b class="text-amber-700">${Number(log.totalFedKg).toFixed(3)} kg</b> (AM: ${Number(log.morningKg).toFixed(3)} | Noon: ${Number(log.noonKg).toFixed(3)} | PM: ${Number(log.eveningKg).toFixed(3)}) • <span class="text-emerald-700 font-semibold">${log.status || 'Done'}</span>`;
+        detailsHtml = `Total Fed: <b class="text-amber-700">${Number(log.totalFedKg).toFixed(3)} kg</b> (Req: ${Number(log.requiredKg).toFixed(3)} kg) • AM ${Number(log.morningKg).toFixed(3)} / Noon ${Number(log.noonKg).toFixed(3)} / PM ${Number(log.eveningKg).toFixed(3)} • <b>${log.status}</b>`;
       } else if (log.type === 'harvest') {
-        bodyHtml = `Total Net: <b class="text-cyan-700">${Number(log.totalNetKg).toFixed(2)} kg</b> • Est Qty: <b>${Number(log.estimatedQty).toLocaleString()} pcs</b> (${log.bakuls?.length || 1} bakuls)`;
+        detailsHtml = `Net Weight: <b class="text-cyan-700">${Number(log.totalNetKg).toFixed(2)} kg</b> • Est. Qty: <b>${Number(log.estimatedQty).toLocaleString()} pcs</b> (${log.bakuls?.length || 0} bakuls)`;
       } else if (log.type === 'sales') {
-        bodyHtml = `Lorry: <b>${log.lorryNo}</b> • Total Net: <b class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</b> (${log.bakuls?.length || 1} bakuls)`;
+        detailsHtml = `Lorry: <b>${log.lorryNo}</b> • Net Weight: <b class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</b> (${log.bakuls?.length || 0} bakuls)`;
       }
 
       return `
-        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${meta.badge}">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${meta.bg}">
                 <i class="fa-solid ${meta.icon} mr-1"></i>${meta.title}
               </span>
-              <span class="text-xs font-extrabold text-slate-900">${pond ? pond.pondNo : 'Dispatch'}${cycle ? ` • ${cycle.name}` : ''}</span>
+              <span class="text-xs font-extrabold text-slate-900">${log.date}</span>
             </div>
-            <span class="text-[11px] font-bold text-slate-500 shrink-0">${log.date}</span>
+            <div class="flex items-center gap-1.5">
+              <button onclick="requestLogAuth('edit', '${log.id}')"
+                class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">
+                <i class="fa-solid fa-pen-to-square mr-1 text-emerald-700"></i>Amend
+              </button>
+              <button onclick="requestLogAuth('delete', '${log.id}')"
+                class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold">
+                <i class="fa-solid fa-trash-can mr-1"></i>Delete
+              </button>
+            </div>
           </div>
 
-          <div class="text-xs text-slate-700 leading-relaxed">${bodyHtml}</div>
-
-          <div class="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-200/80">
-            <button onclick="promptLogAuthorization('edit', '${log.id}')"
-              class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
-              <i class="fa-solid fa-pen mr-1 text-emerald-600"></i>Amend
-            </button>
-            <button onclick="promptLogAuthorization('delete', '${log.id}')"
-              class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
-              <i class="fa-solid fa-trash mr-1"></i>Delete
-            </button>
+          <div class="text-[11px] font-bold text-slate-500">
+            ${cycle ? cycle.name : ''} ${pond ? `• ${pond.pondNo}` : ''}
           </div>
+          <div class="text-xs text-slate-700 leading-relaxed">${detailsHtml}</div>
         </div>
       `;
     }
 
-    function promptLogAuthorization(action, logId) {
+    function requestLogAuth(action, logId) {
       pendingLogAuth = { action, logId };
-      document.getElementById('log-auth-subtitle').textContent =
-        action === 'delete'
-          ? 'Enter password to delete this log record'
-          : 'Enter password to amend this log record';
-      const input = document.getElementById('log-auth-password');
-      input.value = '';
-      document.getElementById('log-auth-modal').classList.remove('hidden');
-      setTimeout(() => input.focus(), 80);
+      const passInput = document.getElementById('log-auth-password');
+      const subEl = document.getElementById('log-auth-subtitle');
+      if (subEl) {
+        subEl.textContent = action === 'delete'
+          ? 'Enter password to permanently delete this record'
+          : 'Enter password to amend this record';
+      }
+      if (passInput) {
+        passInput.value = '';
+        document.getElementById('log-auth-modal').classList.remove('hidden');
+        setTimeout(() => passInput.focus(), 80);
+      }
     }
 
     async function verifyLogAuthorization() {
-      const entered = document.getElementById('log-auth-password').value;
-      const validPass = appState.meta.adminPassword || '1234';
-      if (entered !== validPass) {
-        showToast('Invalid password', 'error');
+      const entered = document.getElementById('log-auth-password')?.value || '';
+      const expected = appState.meta.adminPassword || '1234';
+      if (entered !== expected) {
+        showToast('Incorrect Supervisor Password', 'error');
         return;
       }
 
@@ -3049,10 +2889,12 @@
       if (!pendingLogAuth) return;
 
       const { action, logId } = pendingLogAuth;
+      pendingLogAuth = null;
+
       if (action === 'delete') {
         appState.logs = appState.logs.filter(l => l.id !== logId);
-        showToast('Log record deleted & synced', 'success');
-        renderActiveView();
+        showToast('Log record deleted & synced!', 'info');
+        renderEntireApp();
         await pushToDropbox(false);
       } else if (action === 'edit') {
         openAmendLogModal(logId);
@@ -3064,67 +2906,80 @@
       if (!log) return;
       editingLogId = logId;
 
-      let fieldsHtml = `
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600 mb-1">Date</label>
-          <input type="date" id="amend-date" value="${log.date}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
-        </div>
-      `;
+      const fieldsEl = document.getElementById('edit-log-fields');
+      if (!fieldsEl) return;
 
+      let specificHtml = '';
       if (log.type === 'sampling') {
-        fieldsHtml += `
+        specificHtml = `
           <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Empty (kg)</label>
-              <input type="number" step="0.01" id="amend-samp-empty" value="${log.emptyBakulKg}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Empty Bakul (kg)</label>
+              <input type="number" step="0.01" id="amend-empty-kg" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Gross (kg)</label>
-              <input type="number" step="0.01" id="amend-samp-gross" value="${log.grossWeightKg}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Gross Wt (kg)</label>
+              <input type="number" step="0.01" id="amend-gross-kg" value="${log.grossWeightKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Udang Qty</label>
-              <input type="number" step="1" id="amend-samp-qty" value="${log.sampledQty}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Udang Qty</label>
+              <input type="number" min="1" id="amend-samp-qty" value="${log.sampledQty}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
           </div>
         `;
       } else if (log.type === 'feeding') {
-        fieldsHtml += `
+        specificHtml = `
           <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
-              <input type="number" step="0.001" id="amend-feed-am" value="${Number(log.morningKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-am" value="${Number(log.morningKg).toFixed(3)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
-              <input type="number" step="0.001" id="amend-feed-noon" value="${Number(log.noonKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-noon" value="${Number(log.noonKg).toFixed(3)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
-              <input type="number" step="0.001" id="amend-feed-pm" value="${Number(log.eveningKg).toFixed(3)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
+              <input type="number" step="0.001" id="amend-feed-pm" value="${Number(log.eveningKg).toFixed(3)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
             </div>
           </div>
         `;
-      } else if (log.type === 'harvest' || log.type === 'sales') {
-        fieldsHtml += `
-          ${log.type === 'sales' ? `
-            <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Lorry Number</label>
-              <input type="text" id="amend-lorry" value="${log.lorryNo || ''}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold uppercase" />
-            </div>
-          ` : ''}
+      } else if (log.type === 'harvest') {
+        specificHtml = `
           <div>
-            <label class="block text-[11px] font-bold text-slate-600 mb-1">Empty Bakul Weight (kg)</label>
-            <input type="number" step="0.01" id="amend-empty-kg" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Empty Bakul Weight (kg)</label>
+            <input type="number" step="0.01" id="amend-harv-tare" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold mb-2" />
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Bakul Gross Weights (comma-separated kg)</label>
+            <input type="text" id="amend-harv-bakuls" value="${(log.bakuls || []).join(', ')}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
           </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-600 mb-1">Bakul Gross Weights (comma separated kg)</label>
-            <input type="text" id="amend-bakuls" value="${(log.bakuls || []).join(', ')}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+        `;
+      } else if (log.type === 'sales') {
+        specificHtml = `
+          <div class="space-y-2">
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Lorry Number</label>
+              <input type="text" id="amend-sales-lorry" value="${log.lorryNo}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold uppercase" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Empty Bakul Weight (kg)</label>
+              <input type="number" step="0.01" id="amend-sales-tare" value="${log.emptyBakulKg}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-1">Bakul Gross Weights (comma-separated kg)</label>
+              <input type="text" id="amend-sales-bakuls" value="${(log.bakuls || []).join(', ')}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+            </div>
           </div>
         `;
       }
 
-      document.getElementById('edit-log-fields').innerHTML = fieldsHtml;
+      fieldsEl.innerHTML = `
+        <div>
+          <label class="block text-[10px] font-bold text-slate-600 mb-1">Record Date</label>
+          <input type="date" id="amend-log-date" value="${log.date}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+        </div>
+        ${specificHtml}
+      `;
+
       document.getElementById('edit-log-modal').classList.remove('hidden');
     }
 
@@ -3133,164 +2988,182 @@
       const log = appState.logs.find(l => l.id === editingLogId);
       if (!log) return;
 
-      log.date = document.getElementById('amend-date').value;
+      log.date = document.getElementById('amend-log-date').value;
 
       if (log.type === 'sampling') {
-        log.emptyBakulKg = parseFloat(document.getElementById('amend-samp-empty').value) || 0;
-        log.grossWeightKg = parseFloat(document.getElementById('amend-samp-gross').value) || 0;
-        log.sampledQty = parseInt(document.getElementById('amend-samp-qty').value, 10) || 1;
-        log.netWeightKg = Number(Math.max(0, log.grossWeightKg - log.emptyBakulKg).toFixed(2));
-        log.avgWeightG = Number(((log.netWeightKg * 1000) / log.sampledQty).toFixed(2));
+        const emptyKg = parseFloat(document.getElementById('amend-empty-kg').value) || 0;
+        const grossKg = parseFloat(document.getElementById('amend-gross-kg').value) || 0;
+        const qty = parseInt(document.getElementById('amend-samp-qty').value, 10) || 1;
+        log.emptyBakulKg = emptyKg;
+        log.grossWeightKg = grossKg;
+        log.sampledQty = qty;
+        log.netWeightKg = Number(Math.max(0, grossKg - emptyKg).toFixed(2));
+        log.avgWeightG = Number(((log.netWeightKg * 1000) / qty).toFixed(2));
+        const pond = getPondById(log.pondId);
+        if (pond) pond.avgWeightG = log.avgWeightG;
       } else if (log.type === 'feeding') {
         log.morningKg = Number((parseFloat(document.getElementById('amend-feed-am').value) || 0).toFixed(3));
         log.noonKg = Number((parseFloat(document.getElementById('amend-feed-noon').value) || 0).toFixed(3));
         log.eveningKg = Number((parseFloat(document.getElementById('amend-feed-pm').value) || 0).toFixed(3));
         log.totalFedKg = Number((log.morningKg + log.noonKg + log.eveningKg).toFixed(3));
-      } else if (log.type === 'harvest' || log.type === 'sales') {
-        if (log.type === 'sales') {
-          log.lorryNo = document.getElementById('amend-lorry').value.trim().toUpperCase();
-        }
-        log.emptyBakulKg = parseFloat(document.getElementById('amend-empty-kg').value) || 0;
-        const parsedBakuls = document.getElementById('amend-bakuls').value
+      } else if (log.type === 'harvest') {
+        const tare = parseFloat(document.getElementById('amend-harv-tare').value) || 0;
+        const bakuls = document.getElementById('amend-harv-bakuls').value
           .split(',')
           .map(s => parseFloat(s.trim()) || 0)
           .filter(v => v > 0);
-        log.bakuls = parsedBakuls;
-        log.totalNetKg = Number(parsedBakuls.reduce((sum, g) => sum + Math.max(0, g - log.emptyBakulKg), 0).toFixed(2));
-        if (log.type === 'harvest') {
-          log.estimatedQty = Math.round(log.totalNetKg * 20);
-        }
+        log.emptyBakulKg = tare;
+        log.bakuls = bakuls;
+        log.totalNetKg = Number(bakuls.reduce((s, g) => s + Math.max(0, g - tare), 0).toFixed(2));
+        log.estimatedQty = Math.round(log.totalNetKg * 20);
+      } else if (log.type === 'sales') {
+        log.lorryNo = document.getElementById('amend-sales-lorry').value.trim().toUpperCase();
+        const tare = parseFloat(document.getElementById('amend-sales-tare').value) || 0;
+        const bakuls = document.getElementById('amend-sales-bakuls').value
+          .split(',')
+          .map(s => parseFloat(s.trim()) || 0)
+          .filter(v => v > 0);
+        log.emptyBakulKg = tare;
+        log.bakuls = bakuls;
+        log.totalNetKg = Number(bakuls.reduce((s, g) => s + Math.max(0, g - tare), 0).toFixed(2));
       }
 
+      editingLogId = null;
       closeModal('edit-log-modal');
-      showToast('Log record amended & synced!', 'success');
-      renderActiveView();
+      showToast('Record amended & synced to Dropbox!', 'success');
+      renderEntireApp();
       await pushToDropbox(false);
     }
 
     // =========================================================================
-    // 8. ADMIN MODE VIEWS (CYCLES, PONDS, FEED RULES, PRINT/PDF REPORT)
+    // 8. ADMIN MODE VIEWS (CYCLES, PONDS, FEED RULES & PRINT/PDF)
     // =========================================================================
-
-    // -------------------------------------------------------------------------
-    // ADMIN TAB 1: MANAGE CYCLES (ADD, EDIT & DELETE)
-    // -------------------------------------------------------------------------
     function renderAdminCyclesView() {
       return `
         <div class="space-y-4">
-          <!-- Add New Cycle Card -->
+          <!-- Add New Cycle -->
           <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
-            <div class="flex items-center justify-between">
-              <h2 class="text-base font-extrabold text-slate-900">
-                <i class="fa-solid fa-arrows-spin text-amber-600 mr-1.5"></i>Manage Cycles
-              </h2>
-              <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">${appState.cycles.length} Cycles</span>
-            </div>
-
-            <form onsubmit="handleAdminAddCycle(event)" class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5">
-              <div class="text-xs font-extrabold text-amber-950">Add New Cycle</div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input type="text" id="new-cycle-name" placeholder="Cycle Name (e.g. Cycle 3 / 2026)" required
-                  class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
-                <input type="date" id="new-cycle-date" value="${todayDateISO()}" required
-                  class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
-                <select id="new-cycle-status" class="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
-                  <option value="Active">Active</option>
-                  <option value="Completed">Completed</option>
-                </select>
+            <h2 class="text-base font-extrabold text-slate-900">
+              <i class="fa-solid fa-arrows-spin text-amber-600 mr-1.5"></i>Add New Cycle
+            </h2>
+            <form onsubmit="handleAdminAddCycle(event)" class="space-y-2.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Cycle Name</label>
+                  <input type="text" id="adm-new-cycle-name" placeholder="e.g. Cycle 1 / 2026" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Start Date</label>
+                  <input type="date" id="adm-new-cycle-date" value="${todayDateISO()}" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
               </div>
-              <div class="flex gap-2">
-                <input type="text" id="new-cycle-notes" placeholder="Optional batch notes..."
-                  class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs" />
-                <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shrink-0 shadow-xs">
-                  + Add Cycle
-                </button>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Status</label>
+                  <select id="adm-new-cycle-status" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                    <option value="Active">Active</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Planned">Planned</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Notes</label>
+                  <input type="text" id="adm-new-cycle-notes" placeholder="Optional batch notes"
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
               </div>
+              <button type="submit" class="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-extrabold text-xs shadow">
+                Save Cycle & Sync Dropbox
+              </button>
             </form>
-
-            <!-- Existing Cycles List with Inline Edit & Delete -->
-            <div class="space-y-2.5">
-              ${appState.cycles.length === 0 ? `
-                <div class="p-6 text-center text-xs text-slate-400">No cycles created yet.</div>
-              ` : appState.cycles.map(c => {
-                const isEditing = editingCycleId === c.id;
-                const isDeleting = confirmDeleteCycleId === c.id;
-                const pondCount = appState.ponds.filter(p => p.cycleId === c.id).length;
-
-                if (isEditing) {
-                  return `
-                    <div class="p-3.5 rounded-2xl border-2 border-amber-500 bg-amber-50/50 space-y-2.5">
-                      <div class="text-xs font-extrabold text-amber-950">Edit Cycle Details</div>
-                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input type="text" id="edit-cyc-name-${c.id}" value="${c.name}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
-                        <input type="date" id="edit-cyc-date-${c.id}" value="${c.startDate}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
-                        <select id="edit-cyc-status-${c.id}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
-                          <option value="Active" ${c.status === 'Active' ? 'selected' : ''}>Active</option>
-                          <option value="Completed" ${c.status === 'Completed' ? 'selected' : ''}>Completed</option>
-                        </select>
-                      </div>
-                      <input type="text" id="edit-cyc-notes-${c.id}" value="${c.notes || ''}" placeholder="Notes..." class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs" />
-                      <div class="flex justify-end gap-2">
-                        <button type="button" onclick="cancelEditCycle()" class="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">Cancel</button>
-                        <button type="button" onclick="saveEditedCycle('${c.id}')" class="px-4 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shadow-2xs">Save Changes</button>
-                      </div>
-                    </div>
-                  `;
-                }
-
-                return `
-                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <div>
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs font-extrabold text-slate-900">${c.name}</span>
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            c.status === 'Completed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'
-                          }">${c.status}</span>
-                        </div>
-                        <div class="text-[11px] text-slate-500 mt-0.5">
-                          Start: ${c.startDate} • ${pondCount} Pond(s)${c.notes ? ` • ${c.notes}` : ''}
-                        </div>
-                      </div>
-
-                      <div class="flex items-center gap-1.5 shrink-0">
-                        <button type="button" onclick="beginEditCycle('${c.id}')"
-                          class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
-                          <i class="fa-solid fa-pen text-amber-600 mr-1"></i>Edit
-                        </button>
-                        <button type="button" onclick="promptDeleteCycle('${c.id}')"
-                          class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
-                          <i class="fa-solid fa-trash mr-1"></i>Delete
-                        </button>
-                      </div>
-                    </div>
-
-                    ${isDeleting ? `
-                      <div class="p-2.5 rounded-xl bg-rose-100 border border-rose-300 flex items-center justify-between gap-2">
-                        <span class="text-[11px] font-bold text-rose-950">Delete "${c.name}"?</span>
-                        <div class="flex gap-1.5">
-                          <button type="button" onclick="cancelDeleteCycle()" class="px-2.5 py-1 rounded-lg bg-white text-slate-700 text-[11px] font-bold">Cancel</button>
-                          <button type="button" onclick="confirmDeleteCycle('${c.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">Confirm</button>
-                        </div>
-                      </div>
-                    ` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
           </div>
 
-          <!-- Admin Password Update Card -->
+          <!-- Manage Existing Cycles (Edit & Delete) -->
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 px-1">Manage Cycles (${appState.cycles.length})</h3>
+            ${appState.cycles.length === 0 ? `
+              <div class="bg-white rounded-3xl p-5 text-center border border-slate-200 text-xs font-semibold text-slate-500">
+                No cycles created yet. Add your first cycle above.
+              </div>
+            ` : appState.cycles.map(c => {
+              const isEditing = editingCycleId === c.id;
+              const isDeleting = confirmDeleteCycleId === c.id;
+              const pondCount = appState.ponds.filter(p => p.cycleId === c.id).length;
+
+              if (isEditing) {
+                return `
+                  <div class="bg-amber-50/70 rounded-3xl p-4 border-2 border-amber-400 space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 mb-1">Cycle Name</label>
+                        <input type="text" id="edit-cyc-name-${c.id}" value="${c.name}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 mb-1">Start Date</label>
+                        <input type="date" id="edit-cyc-date-${c.id}" value="${c.startDate}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 mb-1">Status</label>
+                        <select id="edit-cyc-status-${c.id}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                          <option value="Active" ${c.status === 'Active' ? 'selected' : ''}>Active</option>
+                          <option value="Completed" ${c.status === 'Completed' ? 'selected' : ''}>Completed</option>
+                          <option value="Planned" ${c.status === 'Planned' ? 'selected' : ''}>Planned</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 mb-1">Notes</label>
+                        <input type="text" id="edit-cyc-notes-${c.id}" value="${c.notes || ''}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                      </div>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                      <button type="button" onclick="cancelEditCycle()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700">Cancel</button>
+                      <button type="button" onclick="saveEditedCycle('${c.id}')" class="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold">Save Changes</button>
+                    </div>
+                  </div>
+                `;
+              }
+
+              return `
+                <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-sm font-extrabold text-slate-900">${c.name}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          c.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
+                        }">${c.status}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-500 mt-0.5">Start: ${c.startDate || '-'} • ${pondCount} Ponds ${c.notes ? `• ${c.notes}` : ''}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <button onclick="beginEditCycle('${c.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">Edit</button>
+                      <button onclick="promptDeleteCycle('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold">Delete</button>
+                    </div>
+                  </div>
+
+                  ${isDeleting ? `
+                    <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2">
+                      <span class="text-xs font-bold text-rose-900">Delete "${c.name}"?</span>
+                      <div class="flex gap-1.5">
+                        <button onclick="cancelDeleteCycle()" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-bold">Cancel</button>
+                        <button onclick="confirmDeleteCycle('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold">Confirm Delete</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Change Admin / Supervisor Password -->
           <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2.5">
-            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-              <i class="fa-solid fa-key text-amber-600 mr-1.5"></i>Admin & Supervisor Password
-            </h3>
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Change Admin & Log Password</h3>
             <form onsubmit="handleAdminPasswordUpdate(event)" class="flex gap-2">
-              <input type="password" id="admin-new-pass-field" placeholder="Enter new password" required
+              <input type="password" id="admin-new-pass-field" inputmode="numeric" placeholder="Enter new password" required
                 class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
-              <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">
-                Update Password
-              </button>
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-extrabold text-xs">Update</button>
             </form>
           </div>
         </div>
@@ -3299,11 +3172,12 @@
 
     async function handleAdminAddCycle(e) {
       e.preventDefault();
-      const name = document.getElementById('new-cycle-name').value.trim();
-      const startDate = document.getElementById('new-cycle-date').value;
-      const status = document.getElementById('new-cycle-status').value;
-      const notes = document.getElementById('new-cycle-notes').value.trim();
+      const name = document.getElementById('adm-new-cycle-name').value.trim();
+      const startDate = document.getElementById('adm-new-cycle-date').value;
+      const status = document.getElementById('adm-new-cycle-status').value;
+      const notes = document.getElementById('adm-new-cycle-notes').value.trim();
 
+      if (!name) return;
       appState.cycles.push({
         id: 'CYC-' + Date.now(),
         name,
@@ -3313,6 +3187,297 @@
       });
 
       showToast(`Cycle "${name}" added & synced!`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    // -------------------------------------------------------------------------
+    // ADMIN TAB 2: MANAGE PONDS (LINKED DATE + AGE, AUTO-DENSITY, AUTO-AGE +1/DAY)
+    // -------------------------------------------------------------------------
+    function formatLinkedAgeStatusText(anchorDate, baseAgeVal) {
+      const today = todayDateISO();
+      const cleanDate = anchorDate || today;
+      const baseAge = Math.max(1, parseInt(baseAgeVal, 10) || 1);
+      const elapsed = diffCalendarDays(cleanDate, today);
+      const effectiveAge = baseAge + elapsed;
+
+      if (elapsed > 0) {
+        return `Anchor: ${baseAge}d on ${cleanDate} → Today's Age: ${effectiveAge}d (+${elapsed}d)`;
+      }
+      if (cleanDate > today) {
+        return `Scheduled: ${baseAge}d starting ${cleanDate} → Today's Age: ${effectiveAge}d`;
+      }
+      return `Anchor: ${baseAge}d on ${cleanDate} → Today's Age: ${effectiveAge}d (+1/day automatically)`;
+    }
+
+    function updateAddPondLinkedAgePreview() {
+      const dateVal = document.getElementById('adm-new-pond-age-date')?.value || todayDateISO();
+      const ageVal = document.getElementById('adm-new-pond-age')?.value || 1;
+      const badgeEl = document.getElementById('adm-new-pond-age-preview');
+      if (badgeEl) {
+        badgeEl.textContent = formatLinkedAgeStatusText(dateVal, ageVal);
+      }
+    }
+
+    function renderAdminPondsView() {
+      const visiblePonds = getFilteredPonds();
+      const today = todayDateISO();
+
+      return `
+        <div class="space-y-4">
+          <!-- Add New Pond Form -->
+          <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">
+              <i class="fa-solid fa-plus-circle text-emerald-600 mr-1.5"></i>Add New Pond
+            </h2>
+
+            <form onsubmit="handleAdminAddPond(event)" class="space-y-2.5">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Number</label>
+                  <input type="text" id="adm-new-pond-no" placeholder="e.g. Pond A3" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Type / Stage</label>
+                  <select id="adm-new-pond-stage" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                    <option value="Nursery">Nursery (PL)</option>
+                    <option value="Grow">Grow Pond</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Assign Cycle</label>
+                <select id="adm-new-pond-cycle" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+                  ${appState.cycles.map(c => `<option value="${c.id}" ${activeCycleFilter === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+                </select>
+              </div>
+
+              <!-- Linked Stocking / Age Reference Date + Prawn Age (Days) -->
+              <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-emerald-950 mb-1">
+                      <i class="fa-solid fa-calendar-day mr-1 text-emerald-700"></i>Age Reference Date
+                    </label>
+                    <input type="date" id="adm-new-pond-age-date" value="${today}" oninput="updateAddPondLinkedAgePreview()" required
+                      class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-slate-900" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-emerald-950 mb-1">
+                      <i class="fa-solid fa-link mr-1 text-emerald-700"></i>Prawn Age on Date (Days)
+                    </label>
+                    <input type="number" min="1" id="adm-new-pond-age" value="1" oninput="updateAddPondLinkedAgePreview()" required
+                      class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-extrabold text-slate-900" />
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-900 bg-white/90 px-2.5 py-1.5 rounded-xl border border-emerald-200/80">
+                  <i class="fa-solid fa-clock-rotate-left text-emerald-600"></i>
+                  <span id="adm-new-pond-age-preview">${formatLinkedAgeStatusText(today, 1)}</span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Pond Size (m²)</label>
+                  <input type="number" min="1" id="adm-new-pond-size" value="500" oninput="recalcAdminNewPondDensity()" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Intake Qty (pcs)</label>
+                  <input type="number" min="1" id="adm-new-pond-intake" value="50000" oninput="recalcAdminNewPondDensity()" required
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-600 mb-1">Density (prawn/m²)</label>
+                  <input type="number" step="0.01" min="0.01" id="adm-new-pond-density" value="100.00" readonly
+                    class="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-emerald-950" />
+                </div>
+              </div>
+
+              <button type="submit" ${appState.cycles.length === 0 ? 'disabled' : ''}
+                class="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow">
+                Save Pond & Sync Dropbox
+              </button>
+            </form>
+          </div>
+
+          <!-- Existing Ponds List (Inline Editable with Linked Date + Age) -->
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 px-1">Edit Ponds (${visiblePonds.length})</h3>
+            ${visiblePonds.map(p => {
+              const effectiveAge = getEffectivePondAgeDays(p);
+              const anchorDate = p.ageUpdatedDate || p.ageBaseDate || today;
+              const baseAge = Math.max(1, Number(p.baseAgeDays ?? p.ageDays) || 1);
+              return `
+                <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-extrabold text-slate-900">${p.pondNo}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        p.stage === 'Nursery' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                      }">${p.stage}</span>
+                      <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 text-[10px] font-extrabold">
+                        Today: Day ${effectiveAge}
+                      </span>
+                    </div>
+                    <button onclick="adminDeletePond('${p.id}')" class="text-xs text-rose-600 font-bold hover:underline">
+                      Delete Pond
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Cycle</label>
+                      <select onchange="adminUpdatePondProp('${p.id}', 'cycleId', this.value)"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                        ${appState.cycles.map(c => `<option value="${c.id}" ${p.cycleId === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Stage</label>
+                      <select onchange="adminUpdatePondProp('${p.id}', 'stage', this.value)"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold">
+                        <option value="Nursery" ${p.stage === 'Nursery' ? 'selected' : ''}>Nursery</option>
+                        <option value="Grow" ${p.stage === 'Grow' ? 'selected' : ''}>Grow</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <!-- Linked Age Reference Date + Base Prawn Age -->
+                  <div class="p-2.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-extrabold text-emerald-950">Age Reference Date</label>
+                        <input type="date" id="edit-pond-date-${p.id}" value="${anchorDate}"
+                          oninput="previewEditPondLinkedAge('${p.id}')"
+                          onchange="adminUpdatePondLinkedAge('${p.id}')"
+                          class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-slate-900" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-extrabold text-emerald-950">Base Age on Date (Days)</label>
+                        <input type="number" min="1" id="edit-pond-age-${p.id}" value="${baseAge}"
+                          oninput="previewEditPondLinkedAge('${p.id}')"
+                          onchange="adminUpdatePondLinkedAge('${p.id}')"
+                          class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs font-extrabold text-slate-900" />
+                      </div>
+                    </div>
+                    <div id="edit-pond-age-preview-${p.id}" class="text-[11px] font-extrabold text-emerald-900 flex items-center gap-1.5 px-1">
+                      <i class="fa-solid fa-link text-emerald-600 text-[10px]"></i>
+                      <span>${formatLinkedAgeStatusText(anchorDate, baseAge)}</span>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Pond Size (m²)</label>
+                      <input type="number" min="1" value="${p.sizeM2}" onchange="adminUpdatePondDimensions('${p.id}', 'sizeM2', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Intake Qty (pcs)</label>
+                      <input type="number" min="1" value="${p.intakeQty}" onchange="adminUpdatePondDimensions('${p.id}', 'intakeQty', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500">Density (prawn/m²)</label>
+                      <input type="number" step="0.01" min="0.01" value="${Number(p.densityPerM2).toFixed(2)}" readonly
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs font-extrabold text-emerald-900" />
+                    </div>
+                    <div class="col-span-3">
+                      <label class="block text-[10px] font-bold text-slate-500">Avg Weight (g)</label>
+                      <input type="number" step="0.01" min="0.01" value="${p.avgWeightG}" onchange="adminUpdatePondProp('${p.id}', 'avgWeightG', Number(this.value))"
+                        class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50" />
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function previewEditPondLinkedAge(pondId) {
+      const dateVal = document.getElementById(`edit-pond-date-${pondId}`)?.value || todayDateISO();
+      const ageVal = document.getElementById(`edit-pond-age-${pondId}`)?.value || 1;
+      const previewEl = document.getElementById(`edit-pond-age-preview-${pondId}`);
+      if (previewEl) {
+        previewEl.innerHTML = `<i class="fa-solid fa-link text-emerald-600 text-[10px]"></i><span>${formatLinkedAgeStatusText(dateVal, ageVal)}</span>`;
+      }
+    }
+
+    function recalcAdminNewPondDensity() {
+      const size = parseFloat(document.getElementById('adm-new-pond-size')?.value) || 0;
+      const intake = parseFloat(document.getElementById('adm-new-pond-intake')?.value) || 0;
+      const densityEl = document.getElementById('adm-new-pond-density');
+      if (densityEl) {
+        densityEl.value = size > 0 ? (intake / size).toFixed(2) : '0.00';
+      }
+    }
+
+    async function handleAdminAddPond(e) {
+      e.preventDefault();
+      const pondNo = document.getElementById('adm-new-pond-no').value.trim();
+      const stage = document.getElementById('adm-new-pond-stage').value;
+      const cycleId = document.getElementById('adm-new-pond-cycle').value;
+      const anchorDate = document.getElementById('adm-new-pond-age-date').value || todayDateISO();
+      const baseAgeDays = Math.max(1, parseInt(document.getElementById('adm-new-pond-age').value, 10) || 1);
+      const elapsed = diffCalendarDays(anchorDate, todayDateISO());
+      const effectiveAgeDays = baseAgeDays + elapsed;
+      const sizeM2 = parseFloat(document.getElementById('adm-new-pond-size').value) || 500;
+      const intakeQty = parseInt(document.getElementById('adm-new-pond-intake').value, 10) || 50000;
+      const densityPerM2 = sizeM2 > 0 ? Number((intakeQty / sizeM2).toFixed(2)) : 0;
+
+      appState.ponds.push({
+        id: 'PND-' + Date.now(),
+        cycleId,
+        pondNo,
+        stage,
+        sizeM2,
+        densityPerM2,
+        intakeQty,
+        baseAgeDays,
+        ageDays: effectiveAgeDays,
+        ageUpdatedDate: anchorDate,
+        ageBaseDate: anchorDate,
+        avgWeightG: stage === 'Nursery' ? getNurseryFormulaParams(effectiveAgeDays).avgWeightG : 5.0,
+        customDailyFeedKg: null,
+        status: 'Active'
+      });
+
+      showToast(`Pond ${pondNo} added (Today: Day ${effectiveAgeDays}) & synced!`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function adminUpdatePondProp(pondId, field, value) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      pond[field] = value;
+      showToast(`Updated ${pond.pondNo} (${field})`, 'success');
+      renderEntireApp();
+      await pushToDropbox(false);
+    }
+
+    async function adminUpdatePondLinkedAge(pondId) {
+      const pond = getPondById(pondId);
+      if (!pond) return;
+      const dateInput = document.getElementById(`edit-pond-date-${pondId}`);
+      const ageInput = document.getElementById(`edit-pond-age-${pondId}`);
+
+      const anchorDate = dateInput?.value || pond.ageUpdatedDate || todayDateISO();
+      const baseAge = Math.max(1, parseInt(ageInput?.value, 10) || 1);
+      const elapsed = diffCalendarDays(anchorDate, todayDateISO());
+      const effectiveAge = baseAge + elapsed;
+
+      pond.baseAgeDays = baseAge;
+      pond.ageDays = effectiveAge;
+      pond.ageUpdatedDate = anchorDate;
+      pond.ageBaseDate = anchorDate;
+
+      showToast(`Updated ${pond.pondNo}: ${baseAge}d on ${anchorDate} → Today Day ${effectiveAge}`, 'success');
       renderEntireApp();
       await pushToDropbox(false);
     }
