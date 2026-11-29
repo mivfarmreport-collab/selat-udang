@@ -1272,16 +1272,15 @@
     /**
      * Juvenile (Big Udang) Formula:
      * 2g = 6.000%, 10g = 4.788%, 20g = 3.273%, 30g = 1.758%,
-     * and remains fixed at 1.000% (1%) once weight >= 35g OR age >= Day 35.
+     * and remains fixed at 1.000% (1%) once weight >= 35g.
      */
-    function getJuvenileFeedRatePct(avgWeightG, ageDays = 1) {
+    function getJuvenileFeedRatePct(avgWeightG) {
       const table = [...appState.feedConfig.juvenileTable].sort((a, b) => a.weightG - b.weightG);
       const w = Math.max(0.5, Number(avgWeightG) || 2);
-      const d = Math.max(1, Number(ageDays) || 1);
       const last = table[table.length - 1]; // { weightG: 35, ratePct: 1.000 }
 
-      // Remain at 1% after Day 35 or >= 35g
-      if (w >= last.weightG || d >= 35) {
+      // Remain at 1% once average weight reaches 35g+
+      if (w >= last.weightG) {
         return last.ratePct;
       }
 
@@ -1334,9 +1333,9 @@
         rawRequiredKg = product > 500 ? (product / 1000) : product;
         formulaExplanation = `Nursery PL Formula (Day ${age}, ~${avgWeightG}g): Ratio ${ratio.toFixed(3)} × ${activeQty.toLocaleString()} PL = ${rawRequiredKg.toFixed(3)} kg`;
       } else {
-        const ratePct = getJuvenileFeedRatePct(weightG, age);
+        const ratePct = getJuvenileFeedRatePct(weightG);
         rawRequiredKg = ((weightG * (ratePct / 100)) * activeQty) / 1000;
-        const capNote = (weightG >= 35 || age >= 35) ? ' • 1% cap' : '';
+        const capNote = weightG >= 35 ? ' • 1% cap (35g+)' : '';
         formulaExplanation = `Juvenile Formula (Day ${age}, ${weightG}g × ${ratePct.toFixed(3)}%${capNote} × ${activeQty.toLocaleString()} pcs) = ${rawRequiredKg.toFixed(3)} kg`;
       }
 
@@ -3668,7 +3667,7 @@
 
             <div class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200 space-y-2">
               <h4 class="text-xs font-extrabold text-slate-900">Juvenile (Big Udang) Feed Rate</h4>
-              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = (Weight × Rate %) × Qty • Remains 1.000% after Day 35 / 35g</p>
+              <p class="text-[10px] text-slate-500">Daily Feeds (kg) = (Weight × Rate %) × Qty • Remains 1.000% at 35g+</p>
               <table class="w-full text-xs border-collapse">
                 <thead>
                   <tr class="bg-slate-100 text-[10px] uppercase text-slate-600">
@@ -3684,7 +3683,7 @@
                     </tr>
                   `).join('')}
                   <tr class="bg-emerald-50/70">
-                    <td class="p-1.5 border border-slate-200 font-bold text-emerald-900">Day 35+ / 35g+</td>
+                    <td class="p-1.5 border border-slate-200 font-bold text-emerald-900">35g+</td>
                     <td class="p-1.5 border border-slate-200 font-extrabold text-emerald-800">1.000% (Fixed)</td>
                   </tr>
                 </tbody>
