@@ -241,12 +241,12 @@
           <div id="dbx-modal-status-text" class="text-xs font-extrabold text-slate-900 mt-0.5">Not Connected (Local Storage Active)</div>
           <div id="dbx-last-sync-time" class="text-[11px] text-slate-500 mt-0.5">Last sync: Never</div>
         </div>
-        <div class="flex gap-1.5">
-          <button onclick="pullFromDropbox(true)" class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center gap-1">
-            <i class="fa-solid fa-cloud-arrow-down text-sky-600"></i> Pull
+        <div class="flex flex-col sm:flex-row gap-1.5 shrink-0">
+          <button onclick="pullFromDropbox(true)" class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-xs font-extrabold text-slate-800 flex items-center gap-1.5 shadow-2xs">
+            <i class="fa-solid fa-cloud-arrow-down text-sky-600"></i> Fetch / Pull Now
           </button>
-          <button onclick="pushToDropbox(true)" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs">
-            <i class="fa-solid fa-cloud-arrow-up"></i> Push
+          <button onclick="pushToDropbox(true, true)" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Force Push Now
           </button>
         </div>
       </div>
@@ -390,11 +390,14 @@
   <!-- ======================================================================= -->
   <script>
     // =========================================================================
-    // 1. CONSTANTS & DEFAULT FARM DATA MODEL (CYCLES & PONDS ONLY)
+    // 1. CONSTANTS & CLEAN DEFAULT FARM DATA MODEL (NEVER OVERWRITES CLOUD)
     // =========================================================================
-    const LOCAL_STATE_KEY = 'ug_farm_selat_state_v4';
-    const LOCAL_DBX_KEY = 'ug_farm_selat_dbx_v4';
-    const DROPBOX_FILE_PATH = '/data/selat_data.json';
+    const LOCAL_STATE_KEY = 'ugf_selat_state_v1';
+    const LEGACY_STATE_KEYS = ['ug_farm_selat_state_v4', 'ug_farm_selat_state_v3', 'ug_farm_selat_state_v2'];
+    const LOCAL_DBX_KEY = 'ugf_dbx_creds_v1';
+    const LEGACY_DBX_KEYS = ['ug_farm_selat_dbx_v4', 'ug_farm_selat_dbx_v3', 'ug_farm_selat_dbx_v2'];
+    const DROPBOX_PRIMARY_PATH = '/data/selat_data.json';
+    const DROPBOX_FALLBACK_PATH = '/selat_data.json';
 
     function todayDateISO() {
       const now = new Date();
@@ -413,86 +416,15 @@
       return Math.max(0, elapsed);
     }
 
-    const DEFAULT_FARM_STATE = {
+    // Start with clean empty arrays so a fresh publish/device NEVER pushes dummy data over remote cloud records
+    const CLEAN_EMPTY_FARM_STATE = {
       meta: {
-        lastUpdated: new Date().toISOString(),
-        version: 4,
+        lastUpdated: new Date(0).toISOString(),
+        version: 5,
         adminPassword: '1234'
       },
-      cycles: [
-        {
-          id: 'CYC-2026-01',
-          name: 'Cycle 1 / 2026',
-          startDate: '2026-09-10',
-          status: 'Active',
-          notes: 'Main Grow-Out Production Batch'
-        },
-        {
-          id: 'CYC-2026-02',
-          name: 'Cycle 2 / 2026',
-          startDate: '2026-10-28',
-          status: 'Active',
-          notes: 'Nursery PL Post-Larvae Stocking'
-        }
-      ],
-      ponds: [
-        {
-          id: 'PND-01',
-          cycleId: 'CYC-2026-02',
-          pondNo: 'Pond A1',
-          stage: 'Nursery',
-          sizeM2: 400,
-          densityPerM2: 125,
-          intakeQty: 50000,
-          ageDays: 30,
-          ageBaseDate: todayDateISO(),
-          avgWeightG: 1.0,
-          customDailyFeedKg: null,
-          status: 'Active'
-        },
-        {
-          id: 'PND-02',
-          cycleId: 'CYC-2026-01',
-          pondNo: 'Pond A2',
-          stage: 'Grow',
-          sizeM2: 1200,
-          densityPerM2: 25,
-          intakeQty: 30000,
-          ageDays: 78,
-          ageBaseDate: todayDateISO(),
-          avgWeightG: 22.5,
-          customDailyFeedKg: null,
-          status: 'Active'
-        },
-        {
-          id: 'PND-03',
-          cycleId: 'CYC-2026-01',
-          pondNo: 'Pond B1',
-          stage: 'Grow',
-          sizeM2: 1500,
-          densityPerM2: 24,
-          intakeQty: 36000,
-          ageDays: 92,
-          ageBaseDate: todayDateISO(),
-          avgWeightG: 31.0,
-          customDailyFeedKg: null,
-          status: 'Active'
-        },
-        {
-          id: 'PND-04',
-          cycleId: 'CYC-2026-02',
-          pondNo: 'Pond C1',
-          stage: 'Nursery',
-          sizeM2: 350,
-          densityPerM2: 100,
-          intakeQty: 35000,
-          ageDays: 20,
-          ageBaseDate: todayDateISO(),
-          avgWeightG: 0.5,
-          customDailyFeedKg: null,
-          status: 'Active'
-        }
-      ],
+      cycles: [],
+      ponds: [],
       feedConfig: {
         nurseryCode1: '901',
         nurseryCode1Range: 'Day 1 - Day 45',
@@ -516,60 +448,7 @@
           { weightG: 35, ratePct: 1.000 }
         ]
       },
-      logs: [
-        {
-          id: 'LOG-1001',
-          type: 'sampling',
-          date: '2026-11-26',
-          pondId: 'PND-02',
-          cycleId: 'CYC-2026-01',
-          emptyBakulKg: 1.80,
-          grossWeightKg: 4.05,
-          netWeightKg: 2.25,
-          sampledQty: 100,
-          avgWeightG: 22.50,
-          createdAt: '2026-11-26T09:15:00Z'
-        },
-        {
-          id: 'LOG-1002',
-          type: 'feeding',
-          date: '2026-11-27',
-          pondId: 'PND-02',
-          cycleId: 'CYC-2026-01',
-          feedCode: '933p (Grow)',
-          requiredKg: 18.898,
-          morningKg: 5.669,
-          noonKg: 3.780,
-          eveningKg: 9.449,
-          totalFedKg: 18.898,
-          status: 'Done / Complete',
-          createdAt: '2026-11-27T18:45:00Z'
-        },
-        {
-          id: 'LOG-1003',
-          type: 'harvest',
-          date: '2026-11-25',
-          pondId: 'PND-03',
-          cycleId: 'CYC-2026-01',
-          emptyBakulKg: 2.0,
-          bakuls: [27.0, 26.5],
-          totalNetKg: 49.50,
-          estimatedQty: 990,
-          createdAt: '2026-11-25T11:20:00Z'
-        },
-        {
-          id: 'LOG-1004',
-          type: 'sales',
-          date: '2026-11-25',
-          cycleId: 'CYC-2026-01',
-          pondId: 'PND-03',
-          lorryNo: 'NDK 8842',
-          emptyBakulKg: 2.0,
-          bakuls: [27.0, 26.5],
-          totalNetKg: 49.50,
-          createdAt: '2026-11-25T13:00:00Z'
-        }
-      ]
+      logs: []
     };
 
     // =========================================================================
@@ -599,9 +478,11 @@
     let pendingLogAuth = null; // { action: 'edit' | 'delete', logId: string }
     let editingLogId = null;
 
-    // Dropbox sync state
+    // Dropbox sync state & strict boot hydration gate
+    let activeDropboxPath = DROPBOX_PRIMARY_PATH;
     let lastDropboxRev = null;
     let isSyncBusy = false;
+    let hasHydratedFromCloud = false;
     let backgroundPollTimer = null;
     let midnightAgeTimer = null;
 
@@ -610,14 +491,14 @@
     // =========================================================================
     function getEffectivePondAgeDays(pond) {
       if (!pond) return 1;
-      const baseAge = Math.max(1, Number(pond.ageDays) || 1);
-      const anchorDate = pond.ageBaseDate || todayDateISO();
+      const baseAge = Math.max(1, Number(pond.baseAgeDays ?? pond.ageDays) || 1);
+      const anchorDate = pond.ageUpdatedDate || pond.ageBaseDate || todayDateISO();
       const elapsedDays = diffCalendarDays(anchorDate, todayDateISO());
       return baseAge + elapsedDays;
     }
 
     /**
-     * Advances stored pond.ageDays +1 per elapsed calendar day and updates ageBaseDate
+     * Advances stored pond age +1 per elapsed calendar day and updates ageUpdatedDate
      * so age & daily required feed remain synchronized across sessions and Dropbox sync.
      */
     function applyDailyAgeProgression(stateObj) {
@@ -626,15 +507,28 @@
       let didAdvance = false;
 
       stateObj.ponds.forEach(p => {
-        if (!p.ageBaseDate) {
+        const anchor = p.ageUpdatedDate || p.ageBaseDate;
+        const baseAge = Math.max(1, Number(p.baseAgeDays ?? p.ageDays) || 1);
+        if (!anchor) {
+          p.baseAgeDays = baseAge;
+          p.ageDays = baseAge;
+          p.ageUpdatedDate = today;
           p.ageBaseDate = today;
           didAdvance = true;
         } else {
-          const elapsed = diffCalendarDays(p.ageBaseDate, today);
+          const elapsed = diffCalendarDays(anchor, today);
           if (elapsed > 0) {
-            p.ageDays = (Number(p.ageDays) || 1) + elapsed;
+            const updatedAge = baseAge + elapsed;
+            p.baseAgeDays = updatedAge;
+            p.ageDays = updatedAge;
+            p.ageUpdatedDate = today;
             p.ageBaseDate = today;
             didAdvance = true;
+          } else {
+            p.baseAgeDays = baseAge;
+            p.ageDays = baseAge;
+            p.ageUpdatedDate = anchor;
+            p.ageBaseDate = anchor;
           }
         }
       });
@@ -643,37 +537,64 @@
     }
 
     function migrateAndNormalizeState(raw) {
-      const base = JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
+      const base = JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
       if (!raw || typeof raw !== 'object') return base;
 
-      const cycles = Array.isArray(raw.cycles) && raw.cycles.length > 0
-        ? raw.cycles.map((c, i) => ({
-            id: c.id || `CYC-${Date.now()}-${i}`,
-            name: c.name || `Cycle ${i + 1}`,
-            startDate: c.startDate || todayDateISO(),
-            status: c.status || 'Active',
-            notes: c.notes || ''
-          }))
-        : base.cycles;
+      // Support legacy raw.cycles or derive cycles if older records referenced cycleId
+      const rawCycles = Array.isArray(raw.cycles) ? raw.cycles : [];
+      const cycles = rawCycles.map((c, i) => ({
+        id: c.id || `CYC-${Date.now()}-${i}`,
+        name: c.name || `Cycle ${i + 1}`,
+        startDate: c.startDate || todayDateISO(),
+        status: c.status || 'Active',
+        notes: c.notes || ''
+      }));
 
-      const fallbackCycleId = cycles[0]?.id || 'CYC-2026-01';
-
-      // Flatten legacy houses/ponds structures if present
-      let extractedPonds = Array.isArray(raw.ponds) ? raw.ponds : [];
+      // Flatten legacy houses/farms/ponds structures cleanly without losing records
+      let extractedPonds = Array.isArray(raw.ponds) ? [...raw.ponds] : [];
       if (extractedPonds.length === 0 && Array.isArray(raw.houses)) {
         raw.houses.forEach(h => {
           if (Array.isArray(h.ponds)) extractedPonds = extractedPonds.concat(h.ponds);
         });
       }
+      if (extractedPonds.length === 0 && Array.isArray(raw.farms)) {
+        raw.farms.forEach(f => {
+          if (Array.isArray(f.ponds)) extractedPonds = extractedPonds.concat(f.ponds);
+        });
+      }
 
+      // Ensure every pond's cycleId resolves to a valid cycle entry
+      extractedPonds.forEach((p, idx) => {
+        if (p.cycleId && !cycles.some(c => c.id === p.cycleId)) {
+          cycles.push({
+            id: p.cycleId,
+            name: p.cycleName || `Cycle ${cycles.length + 1}`,
+            startDate: todayDateISO(),
+            status: 'Active',
+            notes: ''
+          });
+        } else if (!p.cycleId && idx === 0 && cycles.length === 0) {
+          cycles.push({
+            id: 'CYC-DEFAULT',
+            name: 'Cycle 1',
+            startDate: todayDateISO(),
+            status: 'Active',
+            notes: ''
+          });
+        }
+      });
+
+      const fallbackCycleId = cycles[0]?.id || '';
       const today = todayDateISO();
+
       const ponds = extractedPonds.map((p, idx) => {
         const sizeM2 = Number(p.sizeM2) || 500;
         const densityPerM2 = Number(p.densityPerM2) || 25;
         const intakeQty = Number(p.intakeQty) || Math.round(sizeM2 * densityPerM2);
-        const anchorDate = p.ageBaseDate || today;
+        const anchorDate = p.ageUpdatedDate || p.ageBaseDate || today;
+        const rawAge = Number(p.baseAgeDays ?? p.ageDays) || 1;
         const elapsed = diffCalendarDays(anchorDate, today);
-        const currentAgeDays = Math.max(1, (Number(p.ageDays) || 1) + elapsed);
+        const currentAgeDays = Math.max(1, rawAge + elapsed);
 
         return {
           id: p.id || `PND-${Date.now()}-${idx}`,
@@ -683,7 +604,9 @@
           sizeM2,
           densityPerM2,
           intakeQty,
+          baseAgeDays: currentAgeDays,
           ageDays: currentAgeDays,
+          ageUpdatedDate: today,
           ageBaseDate: today,
           avgWeightG: Number(p.avgWeightG) || 1.0,
           customDailyFeedKg: (p.customDailyFeedKg !== null && p.customDailyFeedKg !== '' && !isNaN(Number(p.customDailyFeedKg)))
@@ -697,9 +620,14 @@
         ? raw.logs.map(l => {
             const cleaned = { ...l };
             delete cleaned.houseId;
+            delete cleaned.farmId;
+            if (!cleaned.cycleId && cleaned.pondId) {
+              const matchedPond = ponds.find(p => p.id === cleaned.pondId);
+              if (matchedPond) cleaned.cycleId = matchedPond.cycleId;
+            }
             return cleaned;
           })
-        : base.logs;
+        : [];
 
       const feedConfig = {
         ...base.feedConfig,
@@ -713,7 +641,11 @@
       };
 
       return {
-        meta: { ...base.meta, ...(raw.meta || {}) },
+        meta: {
+          ...base.meta,
+          ...(raw.meta || {}),
+          lastUpdated: raw.meta?.lastUpdated || new Date().toISOString()
+        },
         cycles,
         ponds,
         feedConfig,
@@ -721,15 +653,82 @@
       };
     }
 
+    /**
+     * Non-destructive merge of remote cloud state and local state by ID,
+     * preserving all existing cycles, ponds, and logs without deletion.
+     */
+    function mergeFarmStatesNonDestructive(localState, remoteRaw) {
+      const remote = migrateAndNormalizeState(remoteRaw);
+      const local = migrateAndNormalizeState(localState);
+
+      const remoteTime = new Date(remote.meta?.lastUpdated || 0).getTime();
+      const localTime = new Date(local.meta?.lastUpdated || 0).getTime();
+      const remoteIsNewer = remoteTime >= localTime;
+
+      // Merge cycles by ID
+      const cycleMap = new Map();
+      (remoteIsNewer ? local.cycles : remote.cycles).forEach(c => cycleMap.set(c.id, c));
+      (remoteIsNewer ? remote.cycles : local.cycles).forEach(c => cycleMap.set(c.id, c));
+
+      // Merge ponds by ID
+      const pondMap = new Map();
+      (remoteIsNewer ? local.ponds : remote.ponds).forEach(p => pondMap.set(p.id, p));
+      (remoteIsNewer ? remote.ponds : local.ponds).forEach(p => pondMap.set(p.id, p));
+
+      // Merge logs by ID (union of all records, sorted newest first)
+      const logMap = new Map();
+      local.logs.forEach(l => logMap.set(l.id, l));
+      remote.logs.forEach(l => {
+        if (!logMap.has(l.id) || remoteIsNewer) {
+          logMap.set(l.id, l);
+        }
+      });
+
+      const mergedLogs = Array.from(logMap.values()).sort((a, b) => {
+        const ta = new Date(a.createdAt || a.date || 0).getTime();
+        const tb = new Date(b.createdAt || b.date || 0).getTime();
+        return tb - ta;
+      });
+
+      return {
+        meta: {
+          ...local.meta,
+          ...remote.meta,
+          lastUpdated: new Date(Math.max(remoteTime, localTime, Date.now())).toISOString()
+        },
+        cycles: Array.from(cycleMap.values()),
+        ponds: Array.from(pondMap.values()),
+        feedConfig: remoteIsNewer ? remote.feedConfig : local.feedConfig,
+        logs: mergedLogs
+      };
+    }
+
+    function hasAnyFarmRecords(stateObj) {
+      return Boolean(
+        stateObj &&
+        ((stateObj.cycles && stateObj.cycles.length > 0) ||
+         (stateObj.ponds && stateObj.ponds.length > 0) ||
+         (stateObj.logs && stateObj.logs.length > 0))
+      );
+    }
+
     function loadLocalFarmState() {
       try {
-        const stored = localStorage.getItem(LOCAL_STATE_KEY);
-        if (!stored) return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
-        const normalized = migrateAndNormalizeState(JSON.parse(stored));
-        return normalized;
+        let stored = localStorage.getItem(LOCAL_STATE_KEY);
+        if (!stored) {
+          for (const legacyKey of LEGACY_STATE_KEYS) {
+            const legacyVal = localStorage.getItem(legacyKey);
+            if (legacyVal) {
+              stored = legacyVal;
+              break;
+            }
+          }
+        }
+        if (!stored) return JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
+        return migrateAndNormalizeState(JSON.parse(stored));
       } catch (err) {
         console.error('Failed to load local state:', err);
-        return JSON.parse(JSON.stringify(DEFAULT_FARM_STATE));
+        return JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
       }
     }
 
@@ -749,7 +748,17 @@
     // =========================================================================
     function loadDropboxCredentials() {
       try {
-        const stored = localStorage.getItem(LOCAL_DBX_KEY);
+        let stored = localStorage.getItem(LOCAL_DBX_KEY);
+        if (!stored) {
+          for (const legacyKey of LEGACY_DBX_KEYS) {
+            const legacyVal = localStorage.getItem(legacyKey);
+            if (legacyVal) {
+              stored = legacyVal;
+              localStorage.setItem(LOCAL_DBX_KEY, legacyVal);
+              break;
+            }
+          }
+        }
         return stored ? JSON.parse(stored) : {
           refreshToken: '',
           appKey: '',
@@ -768,6 +777,22 @@
       updateDeviceSyncLinkField();
     }
 
+    function normalizeDropboxPath(pathStr) {
+      const trimmed = (pathStr || 'data/selat_data.json').trim();
+      return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+    }
+
+    function decodeBase64UrlSafe(input) {
+      let b64 = decodeURIComponent(input).replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4 !== 0) b64 += '=';
+      return decodeURIComponent(escape(atob(b64)));
+    }
+
+    function encodeBase64UrlSafe(obj) {
+      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(obj))));
+      return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
     function checkUrlDeviceSyncHydration() {
       try {
         const hash = window.location.hash || '';
@@ -781,7 +806,7 @@
         }
 
         if (encoded) {
-          const decodedJson = decodeURIComponent(escape(atob(encoded)));
+          const decodedJson = decodeBase64UrlSafe(encoded);
           const parsed = JSON.parse(decodedJson);
           if (parsed && (parsed.refreshToken || parsed.accessToken)) {
             saveDropboxCredentials({
@@ -807,9 +832,9 @@
         accessToken: dbxCreds.accessToken || ''
       };
       if (!payload.refreshToken && !payload.accessToken) return '';
-      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      const encoded = encodeBase64UrlSafe(payload);
       const baseUrl = window.location.href.split('#')[0].split('?')[0];
-      return `${baseUrl}#sync=${encodeURIComponent(b64)}`;
+      return `${baseUrl}#sync=${encoded}`;
     }
 
     function updateDeviceSyncLinkField() {
@@ -857,7 +882,7 @@
 
       if (modalText) {
         modalText.textContent =
-          state === 'synced' ? 'Connected to Dropbox (/data/selat_data.json)' :
+          state === 'synced' ? `Connected to Dropbox (${activeDropboxPath})` :
           state === 'syncing' ? 'Synchronizing with Dropbox Cloud...' :
           state === 'error' ? 'Dropbox Authentication / Network Error' :
           'Not Connected (Operating in Offline/Local Mode)';
@@ -912,8 +937,20 @@
       return Boolean((dbxCreds.refreshToken && dbxCreds.appKey) || dbxCreds.accessToken);
     }
 
+    async function attemptDropboxDownload(token, targetPath) {
+      const normalizedPath = normalizeDropboxPath(targetPath);
+      return await fetch('https://content.dropboxapi.com/2/files/download', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Dropbox-API-Arg': JSON.stringify({ path: normalizedPath })
+        }
+      });
+    }
+
     async function pullFromDropbox(manualFeedback = false) {
       if (!hasDropboxConfigured()) {
+        hasHydratedFromCloud = true;
         setSyncBadge('local', 'Local');
         if (manualFeedback) showToast('Configure Dropbox tokens first', 'info');
         return;
@@ -924,28 +961,35 @@
 
       try {
         let token = await getValidAccessToken(false);
-        let res = await fetch('https://content.dropboxapi.com/2/files/download', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Dropbox-API-Arg': JSON.stringify({ path: DROPBOX_FILE_PATH })
-          }
-        });
+        let targetPath = activeDropboxPath || DROPBOX_PRIMARY_PATH;
+        let res = await attemptDropboxDownload(token, targetPath);
 
+        // Retry once with refreshed token if expired (401)
         if (res.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
           token = await getValidAccessToken(true);
-          res = await fetch('https://content.dropboxapi.com/2/files/download', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Dropbox-API-Arg': JSON.stringify({ path: DROPBOX_FILE_PATH })
-            }
-          });
+          res = await attemptDropboxDownload(token, targetPath);
         }
 
+        // Fallback probe for /selat_data.json if /data/selat_data.json is not found (409)
+        if (res.status === 409 && targetPath === DROPBOX_PRIMARY_PATH) {
+          const fallbackRes = await attemptDropboxDownload(token, DROPBOX_FALLBACK_PATH);
+          if (fallbackRes.ok) {
+            res = fallbackRes;
+            targetPath = DROPBOX_FALLBACK_PATH;
+            activeDropboxPath = DROPBOX_FALLBACK_PATH;
+          }
+        }
+
+        // If neither path exists on Dropbox yet (409), NEVER overwrite with empty data
         if (res.status === 409) {
+          hasHydratedFromCloud = true;
           isSyncBusy = false;
-          await pushToDropbox(manualFeedback);
+          if (hasAnyFarmRecords(appState)) {
+            await pushToDropbox(manualFeedback, false);
+          } else {
+            setSyncBadge('synced', 'Connected');
+            if (manualFeedback) showToast('Dropbox connected — waiting for first record', 'info');
+          }
           return;
         }
 
@@ -953,34 +997,40 @@
           throw new Error(`Dropbox Download HTTP ${res.status}`);
         }
 
+        activeDropboxPath = targetPath;
         const apiResultHeader = res.headers.get('dropbox-api-result');
         const metaHeader = apiResultHeader ? JSON.parse(apiResultHeader) : null;
         const remoteJson = await res.json();
 
-        const remoteUpdated = new Date(remoteJson?.meta?.lastUpdated || 0).getTime();
-        const localUpdated = new Date(appState?.meta?.lastUpdated || 0).getTime();
+        // Non-destructive merge & hydration
+        if (!hasAnyFarmRecords(appState) || manualFeedback) {
+          appState = mergeFarmStatesNonDestructive(appState, remoteJson);
+        } else {
+          appState = mergeFarmStatesNonDestructive(appState, remoteJson);
+        }
 
-        if (manualFeedback || remoteUpdated > localUpdated || (metaHeader && metaHeader.rev !== lastDropboxRev && remoteUpdated >= localUpdated)) {
-          appState = migrateAndNormalizeState(remoteJson);
-          saveLocalFarmState(false);
+        applyDailyAgeProgression(appState);
+        saveLocalFarmState(false);
+        hasHydratedFromCloud = true;
 
-          if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
-            activeCycleFilter = 'ALL';
-          }
+        if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
+          activeCycleFilter = 'ALL';
+        }
 
-          const focusedTag = document.activeElement?.tagName;
-          const isTyping = focusedTag === 'INPUT' || focusedTag === 'TEXTAREA' || focusedTag === 'SELECT';
-          if (!isTyping || manualFeedback) {
-            renderEntireApp();
-          } else {
-            renderCycleFilterBar();
-          }
+        const focusedTag = document.activeElement?.tagName;
+        const isTyping = focusedTag === 'INPUT' || focusedTag === 'TEXTAREA' || focusedTag === 'SELECT';
+        if (!isTyping || manualFeedback) {
+          renderEntireApp();
+        } else {
+          renderCycleFilterBar();
         }
 
         if (metaHeader?.rev) lastDropboxRev = metaHeader.rev;
         saveDropboxCredentials({ lastSyncedAt: new Date().toISOString() });
         setSyncBadge('synced', 'Synced');
-        if (manualFeedback) showToast('Hydrated latest data from Dropbox!', 'success');
+        if (manualFeedback) {
+          showToast(`Fetched ${appState.cycles.length} cycles, ${appState.ponds.length} ponds, ${appState.logs.length} logs!`, 'success');
+        }
       } catch (err) {
         console.error('Dropbox Pull Error:', err);
         setSyncBadge('error', 'Sync Err');
@@ -990,7 +1040,7 @@
       }
     }
 
-    async function pushToDropbox(manualFeedback = false) {
+    async function pushToDropbox(manualFeedback = false, forceEmptyWrite = false) {
       saveLocalFarmState(true);
 
       if (!hasDropboxConfigured()) {
@@ -999,11 +1049,24 @@
         return;
       }
 
+      // Guard against overwriting remote cloud data before initial boot hydration completes
+      if (!hasHydratedFromCloud && !forceEmptyWrite) {
+        await pullFromDropbox(false);
+        if (!hasHydratedFromCloud) return;
+      }
+
+      // Never overwrite remote Dropbox file with an empty state unless explicitly forced
+      if (!hasAnyFarmRecords(appState) && !forceEmptyWrite) {
+        if (manualFeedback) showToast('Skipped push: local state is empty (use Fetch / Pull Now)', 'info');
+        return;
+      }
+
       isSyncBusy = true;
       setSyncBadge('syncing', 'Syncing...');
 
       try {
         let token = await getValidAccessToken(false);
+        const uploadPath = normalizeDropboxPath(activeDropboxPath || DROPBOX_PRIMARY_PATH);
         const bodyPayload = JSON.stringify(appState, null, 2);
 
         let res = await fetch('https://content.dropboxapi.com/2/files/upload', {
@@ -1012,7 +1075,7 @@
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/octet-stream',
             'Dropbox-API-Arg': JSON.stringify({
-              path: DROPBOX_FILE_PATH,
+              path: uploadPath,
               mode: 'overwrite',
               autorename: false,
               mute: true
@@ -1029,7 +1092,7 @@
               'Authorization': `Bearer ${token}`,
               'Content-Type': 'application/octet-stream',
               'Dropbox-API-Arg': JSON.stringify({
-                path: DROPBOX_FILE_PATH,
+                path: uploadPath,
                 mode: 'overwrite',
                 autorename: false,
                 mute: true
@@ -1047,7 +1110,7 @@
         if (resultMeta?.rev) lastDropboxRev = resultMeta.rev;
         saveDropboxCredentials({ lastSyncedAt: new Date().toISOString() });
         setSyncBadge('synced', 'Synced');
-        if (manualFeedback) showToast('Synced to /data/selat_data.json!', 'success');
+        if (manualFeedback) showToast(`Synced to ${uploadPath}!`, 'success');
       } catch (err) {
         console.error('Dropbox Push Error:', err);
         setSyncBadge('error', 'Sync Err');
@@ -1084,6 +1147,7 @@
       document.getElementById('dbx-app-key').value = '';
       document.getElementById('dbx-app-secret').value = '';
       document.getElementById('dbx-access-token').value = '';
+      hasHydratedFromCloud = false;
       setSyncBadge('local', 'Local');
       showToast('Dropbox credentials cleared', 'info');
     }
@@ -1091,10 +1155,10 @@
     function startBackgroundPolling() {
       if (backgroundPollTimer) clearInterval(backgroundPollTimer);
       backgroundPollTimer = setInterval(() => {
-        if (hasDropboxConfigured() && !document.hidden) {
+        if (hasDropboxConfigured() && hasHydratedFromCloud && !document.hidden) {
           pullFromDropbox(false);
         }
-      }, 25000);
+      }, 20000);
     }
 
     // Automatically roll forward pond age +1 when calendar date changes while app is open
@@ -1105,8 +1169,8 @@
         if (progressed) {
           saveLocalFarmState(true);
           renderEntireApp();
-          if (hasDropboxConfigured()) {
-            await pushToDropbox(false);
+          if (hasDropboxConfigured() && hasHydratedFromCloud && hasAnyFarmRecords(appState)) {
+            await pushToDropbox(false, false);
           }
         }
       }, 60000);
@@ -3487,7 +3551,9 @@
         sizeM2,
         densityPerM2,
         intakeQty,
+        baseAgeDays: ageDays,
         ageDays,
+        ageUpdatedDate: todayDateISO(),
         ageBaseDate: todayDateISO(),
         avgWeightG: stage === 'Nursery' ? getNurseryFormulaParams(ageDays).avgWeightG : 5.0,
         customDailyFeedKg: null,
@@ -3511,7 +3577,10 @@
     async function adminUpdatePondAge(pondId, newAge) {
       const pond = getPondById(pondId);
       if (!pond) return;
-      pond.ageDays = Math.max(1, Number(newAge) || 1);
+      const cleanAge = Math.max(1, Number(newAge) || 1);
+      pond.baseAgeDays = cleanAge;
+      pond.ageDays = cleanAge;
+      pond.ageUpdatedDate = todayDateISO();
       pond.ageBaseDate = todayDateISO();
       showToast(`Updated ${pond.pondNo} Age to Day ${pond.ageDays}`, 'success');
       renderEntireApp();
@@ -3813,11 +3882,13 @@
       renderEntireApp();
 
       if (hasDropboxConfigured()) {
-        await pullFromDropbox(false);
-        if (progressedOnBoot) {
-          await pushToDropbox(false);
+        // Hydrate from Dropbox FIRST before allowing any upload or background polling
+        await pullFromDropbox(true);
+        if (progressedOnBoot && hasHydratedFromCloud && hasAnyFarmRecords(appState)) {
+          await pushToDropbox(false, false);
         }
       } else {
+        hasHydratedFromCloud = true;
         setSyncBadge('local', 'Local');
       }
 
