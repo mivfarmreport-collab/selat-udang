@@ -3,16 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#065f46" />
+  <title>Udang Galah Farm Management</title>
+
+  <!-- Mobile App / PWA Standalone Meta Tags (Hides Browser Domain Bar) -->
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Udang Farm" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="application-name" content="Udang Galah Farm Management" />
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <script type="application/manifest+json" id="embedded-pwa-manifest">{"id":"./","name":"Udang Galah Farm Management","short_name":"Udang Farm","description":"Udang Galah Farm Management","start_url":"./","scope":"./","display":"standalone","display_override":["standalone"],"orientation":"portrait","background_color":"#f1f5f9","theme_color":"#065f46","icons":[{"src":"./icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"./icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}</script>
-  <title>Udang Galah Farm Management</title>
+  <meta name="apple-mobile-web-app-title" content="Udang Galah" />
+  <meta name="application-name" content="Udang Galah" />
+  <meta name="theme-color" content="#064e3b" />
+  <link id="dynamic-manifest" rel="manifest" />
+  <link id="dynamic-apple-icon" rel="apple-touch-icon" />
+
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Inter Font -->
@@ -23,32 +25,61 @@
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
 
+  <script>
+    // Dynamically generate an embedded PWA Web App Manifest & PNG App Icon
+    // so Android Chrome & iOS Safari install in true "standalone" full-screen mode without a domain bar
+    (function setupStandalonePWA() {
+      try {
+        const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+          <rect width="512" height="512" rx="112" fill="#064e3b"/>
+          <circle cx="256" cy="256" r="190" fill="#047857" opacity="0.45"/>
+          <text x="256" y="315" font-size="220" text-anchor="middle" fill="#fbbf24">🦐</text>
+        </svg>`;
+        const iconDataUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgIcon)));
+
+        const appleIconLink = document.getElementById('dynamic-apple-icon');
+        if (appleIconLink) appleIconLink.href = iconDataUrl;
+
+        const manifestObj = {
+          name: 'Udang Galah Farm Management',
+          short_name: 'Udang Galah',
+          description: 'Selat Aquaculture • Cycle, Pond, Feeding & Harvest Operations',
+          start_url: window.location.href.split('#')[0],
+          scope: window.location.origin + '/',
+          display: 'standalone',
+          orientation: 'portrait',
+          background_color: '#064e3b',
+          theme_color: '#064e3b',
+          icons: [
+            {
+              src: iconDataUrl,
+              sizes: '512x512',
+              type: 'image/svg+xml',
+              purpose: 'any maskable'
+            }
+          ]
+        };
+
+        const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        const manifestLink = document.getElementById('dynamic-manifest');
+        if (manifestLink) manifestLink.href = manifestUrl;
+      } catch (e) {
+        console.warn('PWA manifest setup skipped:', e);
+      }
+    })();
+  </script>
+
   <style>
     * {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
 
-    html {
-      min-height: 100%;
-      background: #f1f5f9;
-      -webkit-text-size-adjust: 100%;
-    }
-
     body {
       background-color: #f1f5f9;
       color: #0f172a;
       overflow-x: hidden;
-      min-height: 100vh;
-      min-height: 100dvh;
-      padding-top: env(safe-area-inset-top);
-      padding-bottom: env(safe-area-inset-bottom);
-    }
-
-    /* Respect display cutouts when launched as an installed standalone app. */
-    @media (display-mode: standalone) {
-      html, body { min-height: 100%; }
-      #app-shell { min-height: 100vh; min-height: 100dvh; }
     }
 
     /* Hide scrollbars on horizontal pill strips */
@@ -3618,17 +3649,17 @@ ${bodyLines || 'No pond records.'}`;
                   <div>
                     <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Pond Size (m²)</label>
                     <input type="number" id="new-pond-size" value="500" min="1" oninput="recalcNewPondDensity()" required
-                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                      class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
                   </div>
                   <div>
                     <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Intake Qty (pcs)</label>
                     <input type="number" id="new-pond-qty" value="50000" min="1" oninput="recalcNewPondDensity()" required
-                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                      class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
                   </div>
                   <div>
                     <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Density (/m²)</label>
                     <input type="text" id="new-pond-density" value="100.00" readonly
-                      class="w-full px-3 py-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-extrabold" />
+                      class="w-full px-3.5 py-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-extrabold" />
                   </div>
                 </div>
 
