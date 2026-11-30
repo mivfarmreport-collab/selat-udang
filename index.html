@@ -1899,15 +1899,20 @@
 
                 <div id="harvest-bakul-list" class="space-y-2">
                   ${harvestBakulWeights.map((val, idx) => `
-                    <div class="flex items-center gap-2">
-                      <span class="w-16 text-[11px] font-extrabold text-slate-500">Bakul #${idx + 1}</span>
-                      <input type="number" step="0.01" min="0" value="${val}" placeholder="Gross kg"
-                        oninput="updateHarvestBakulValue(${idx}, this.value)"
-                        class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
-                      ${harvestBakulWeights.length > 1 ? `
-                        <button type="button" onclick="removeHarvestBakulRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                          <i class="fa-solid fa-trash-can text-xs"></i>
-                        </button>
+                    <div class="space-y-1">
+                      <div class="flex items-center gap-2">
+                        <span class="w-16 text-[11px] font-extrabold text-slate-500">Bakul #${idx + 1}</span>
+                        <input type="number" step="0.01" min="0" value="${val}" placeholder="Gross kg"
+                          oninput="updateHarvestBakulValue(${idx}, this.value)"
+                          class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
+                        ${harvestBakulWeights.length > 1 ? `
+                          <button type="button" onclick="removeHarvestBakulRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                            <i class="fa-solid fa-trash-can text-xs"></i>
+                          </button>
+                        ` : ''}
+                      </div>
+                      ${isNurseryPond ? `
+                        <div id="harv-bakul-est-${idx}" class="pl-18 ml-16 text-[11px] font-bold text-amber-800 hidden"></div>
                       ` : ''}
                     </div>
                   `).join('')}
@@ -1999,25 +2004,48 @@
     function recalcHarvestTotals() {
       const tare = parseFloat(document.getElementById('harv-empty-bakul')?.value) || 0;
       let totalNet = 0;
-      harvestBakulWeights.forEach(w => {
+      const bakulNets = harvestBakulWeights.map(w => {
         const g = parseFloat(w);
         if (!isNaN(g) && g > tare) {
-          totalNet += (g - tare);
+          const net = g - tare;
+          totalNet += net;
+          return net;
+        }
+        return 0;
+      });
+
+      const nurseryPcsEl = document.getElementById('harv-nursery-pcs');
+      const nurseryAvgEl = document.getElementById('harv-nursery-avg-wt');
+      let nurseryAvgWeightG = 0;
+
+      if (nurseryPcsEl && nurseryAvgEl) {
+        const pcs = parseInt(nurseryPcsEl.value, 10) || 0;
+        nurseryAvgWeightG = (pcs > 0 && totalNet > 0) ? ((totalNet * 1000) / pcs) : 0;
+        nurseryAvgEl.textContent = `${nurseryAvgWeightG.toFixed(2)} g`;
+      }
+
+      // Show per-bakul estimated Udang qty based on calculated Nursery average weight
+      bakulNets.forEach((net, idx) => {
+        const estEl = document.getElementById(`harv-bakul-est-${idx}`);
+        if (!estEl) return;
+        if (nurseryAvgWeightG > 0 && net > 0) {
+          const bakulEstQty = Math.round((net * 1000) / nurseryAvgWeightG);
+          estEl.textContent = `Net: ${net.toFixed(2)} kg • Est. Udang: ${bakulEstQty.toLocaleString()} pcs (@ ${nurseryAvgWeightG.toFixed(2)} g)`;
+          estEl.classList.remove('hidden');
+        } else {
+          estEl.textContent = '';
+          estEl.classList.add('hidden');
         }
       });
-      const estQty = Math.round(totalNet * 20);
+
+      const estQty = nurseryAvgWeightG > 0
+        ? Math.round((totalNet * 1000) / nurseryAvgWeightG)
+        : Math.round(totalNet * 20);
+
       const netEl = document.getElementById('harv-total-net-kg');
       const qtyEl = document.getElementById('harv-total-qty');
       if (netEl) netEl.textContent = `${totalNet.toFixed(2)} kg`;
       if (qtyEl) qtyEl.textContent = `${estQty.toLocaleString()} pcs`;
-
-      const nurseryPcsEl = document.getElementById('harv-nursery-pcs');
-      const nurseryAvgEl = document.getElementById('harv-nursery-avg-wt');
-      if (nurseryPcsEl && nurseryAvgEl) {
-        const pcs = parseInt(nurseryPcsEl.value, 10) || 0;
-        const avgWeightG = (pcs > 0 && totalNet > 0) ? ((totalNet * 1000) / pcs) : 0;
-        nurseryAvgEl.textContent = `${avgWeightG.toFixed(2)} g`;
-      }
     }
 
     async function submitHarvestForm(event) {
@@ -2041,13 +2069,16 @@
       let estimatedQty = Math.round(totalNetKg * 20);
       let nurserySampledPcs = null;
       let nurseryAvgWeightG = null;
+      let bakulEstimatedQtys = null;
 
       if (pond.stage === 'Nursery') {
         const pcsInput = parseInt(document.getElementById('harv-nursery-pcs')?.value, 10) || 0;
         if (pcsInput > 0) {
           nurserySampledPcs = pcsInput;
-          nurseryAvgWeightG = Number(((totalNetKg * 1000) / pcsInput).toFixed(2));
-          estimatedQty = pcsInput;
+          const rawAvgG = (totalNetKg * 1000) / pcsInput;
+          nurseryAvgWeightG = Number(rawAvgG.toFixed(2));
+          bakulEstimatedQtys = validBakuls.map(g => Math.round(((g - emptyBakulKg) * 1000) / rawAvgG));
+          estimatedQty = bakulEstimatedQtys.reduce((s, q) => s + q, 0);
           pond.avgWeightG = nurseryAvgWeightG;
         }
       }
@@ -2065,7 +2096,7 @@
         bakuls: validBakuls,
         totalNetKg,
         estimatedQty,
-        ...(nurserySampledPcs ? { sampledQty: nurserySampledPcs, avgWeightG: nurseryAvgWeightG } : {}),
+        ...(nurserySampledPcs ? { sampledQty: nurserySampledPcs, avgWeightG: nurseryAvgWeightG, bakulEstimatedQtys } : {}),
         createdAt: new Date().toISOString()
       });
 
