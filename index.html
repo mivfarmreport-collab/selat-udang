@@ -529,7 +529,7 @@
     let activeCycleFilter = 'ALL'; // 'ALL' or cycle.id
     let activeUserTab = 'sampling'; // 'sampling' | 'feeding' | 'harvest' | 'sales' | 'summary' | 'logs'
     let activeAdminTab = 'cycles'; // 'cycles' | 'ponds' | 'feeds' | 'report'
-    let summarySubView = 'pond'; // 'pond' | 'executive'
+    let summarySubView = 'pond'; // 'pond' | 'executive' | 'sales'
     let logFilterType = 'all'; // 'all' | 'sampling' | 'feeding' | 'harvest' | 'sales'
 
     // Executive Report filter & sort state
@@ -537,9 +537,16 @@
     let execFilterPondNo = 'ALL';
     let execSortBy = 'cycle_pond';
 
-    // Dynamic multi-bakul arrays
+    // Sales Summary filter & sort state
+    let salesSumFromDate = '';
+    let salesSumToDate = '';
+    let salesSumSortOrder = 'desc'; // 'asc' | 'desc'
+
+    // Dynamic multi-bakul arrays & preserved form draft values
     let harvestBakulWeights = [''];
+    let harvestFormDraft = { date: '', pondId: '', emptyBakul: '', sampledPcs: '' };
     let salesBakulWeights = [''];
+    let salesFormDraft = { date: '', lorryNo: '', cycleId: '', emptyBakul: '' };
 
     // Inline editing & auth state
     let editingCycleId = null;
@@ -561,516 +568,477 @@
     let midnightAgeTimer = null;
 
     // =========================================================================
-    // 3. STATE PERSISTENCE, SCHEMA MIGRATION & AUTO DAILY PRAWN AGE ENGINE
+    // 3. LOCAL STORAGE, DAILY AGE PROGRESSION & CORE HELPERS
     // =========================================================================
+    function cloneDefaultState() {
+      return JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
+    }
+
+    function normalizeFarmState(raw) {
+      const base = cloneDefaultState();
+      if (!raw || typeof raw !== 'object') return base;
+      if (raw.meta && typeof raw.meta === 'object') {
+        base.meta = { ...base.meta, ...raw.meta };
+      }
+      if (Array.isArray(raw.cycles)) base.cycles = raw.cycles;
+      if (Array.isArray(raw.ponds)) base.ponds = raw.ponds;
+      if (raw.feedConfig && typeof raw.feedConfig === 'object') {
+        base.feedConfig = { ...base.feedConfig, ...raw.feedConfig };
+      }
+      if (Array.isArray(raw.logs)) base.logs = raw.logs;
+      return base;
+    }
+
+    function loadLocalFarmState() {
+      try {
+        const keysToCheck = [LOCAL_STATE_KEY, ...LEGACY_STATE_KEYS];
+        for (const k of keysToCheck) {
+          const rawStr = localStorage.getItem(k);
+          if (rawStr) {
+            return normalizeFarmState(JSON.parse(rawStr));
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to read local farm state:', e);
+      }
+      return cloneDefaultState();
+    }
+
+    function saveLocalFarmState(bumpTimestamp = true) {
+      try {
+        if (bumpTimestamp) {
+          appState.meta.lastUpdated = new Date().toISOString();
+        }
+        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.warn('Failed to save local farm state:', e);
+      }
+    }
+
     function getEffectivePondAgeDays(pond) {
       if (!pond) return 1;
-      const baseAge = Math.max(1, Number(pond.baseAgeDays ?? pond.ageDays) || 1);
-      const anchorDate = pond.ageUpdatedDate || pond.ageBaseDate || todayDateISO();
-      const elapsedDays = diffCalendarDays(anchorDate, todayDateISO());
-      return baseAge + elapsedDays;
+      const baseAge = Math.max(1, parseInt(pond.baseAgeDays || pond.ageDays, 10) || 1);
+      const refDate = pond.ageUpdatedDate || pond.ageBaseDate;
+      if (!refDate) return baseAge;
+      return baseAge + diffCalendarDays(refDate, todayDateISO());
     }
 
     function applyDailyAgeProgression(stateObj) {
       if (!stateObj || !Array.isArray(stateObj.ponds)) return false;
       const today = todayDateISO();
-      let didAdvance = false;
-
+      let changed = false;
       stateObj.ponds.forEach(p => {
-        const anchor = p.ageUpdatedDate || p.ageBaseDate;
-        const baseAge = Math.max(1, Number(p.baseAgeDays ?? p.ageDays) || 1);
-        if (!anchor) {
-          p.baseAgeDays = baseAge;
-          p.ageDays = baseAge;
+        if (!p.ageUpdatedDate && !p.ageBaseDate) {
+          p.baseAgeDays = Math.max(1, parseInt(p.ageDays, 10) || 1);
           p.ageUpdatedDate = today;
           p.ageBaseDate = today;
-          didAdvance = true;
-        } else {
-          const elapsed = diffCalendarDays(anchor, today);
-          const effectiveAge = baseAge + elapsed;
-          if (p.ageDays !== effectiveAge || p.baseAgeDays !== baseAge || p.ageUpdatedDate !== anchor) {
-            didAdvance = true;
-          }
-          p.baseAgeDays = baseAge;
-          p.ageDays = effectiveAge;
-          p.ageUpdatedDate = anchor;
-          p.ageBaseDate = anchor;
+          changed = true;
+        }
+        const computed = getEffectivePondAgeDays(p);
+        if (p.ageDays !== computed) {
+          p.ageDays = computed;
+          changed = true;
         }
       });
-
-      return didAdvance;
+      return changed;
     }
 
-    function migrateAndNormalizeState(raw) {
-      const base = JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
-      if (!raw || typeof raw !== 'object') return base;
+    function comparePondNoAsc(aPondNo, bPondNo) {
+      return String(aPondNo || '').localeCompare(String(bPondNo || ''), undefined, { numeric: true, sensitivity: 'base' });
+    }
 
-      const rawCycles = Array.isArray(raw.cycles) ? raw.cycles : [];
-      const cycles = rawCycles.map((c, i) => ({
-        id: c.id || `CYC-${Date.now()}-${i}`,
-        name: c.name || `Cycle ${i + 1}`,
-        startDate: c.startDate || todayDateISO(),
-        status: c.status || 'Active',
-        notes: c.notes || ''
-      }));
+    function getCycleById(cycleId) {
+      return appState.cycles.find(c => c.id === cycleId) || { id: cycleId || '', name: 'Unassigned Cycle', status: 'Active' };
+    }
 
-      let extractedPonds = Array.isArray(raw.ponds) ? [...raw.ponds] : [];
-      if (extractedPonds.length === 0 && Array.isArray(raw.houses)) {
-        raw.houses.forEach(h => {
-          if (Array.isArray(h.ponds)) extractedPonds = extractedPonds.concat(h.ponds);
+    function getPondById(pondId) {
+      return appState.ponds.find(p => p.id === pondId) || null;
+    }
+
+    function getVisiblePonds() {
+      const list = activeCycleFilter === 'ALL'
+        ? [...appState.ponds]
+        : appState.ponds.filter(p => p.cycleId === activeCycleFilter);
+      return list.sort((a, b) => comparePondNoAsc(a.pondNo, b.pondNo));
+    }
+
+    function ensureValidCycleFilter() {
+      if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
+        activeCycleFilter = 'ALL';
+      }
+    }
+
+    function getPondLiveMetrics(pond) {
+      const intakeQty = Math.max(0, parseInt(pond.intakeQty, 10) || 0);
+      const pondLogs = appState.logs.filter(l => l.pondId === pond.id);
+
+      const samplingLogs = pondLogs.filter(l => l.type === 'sampling');
+      let latestAvgWeightG = Number(pond.avgWeightG) || 0.05;
+      if (samplingLogs.length > 0) {
+        const sortedSamp = [...samplingLogs].sort((a, b) => {
+          const d = (b.date || '').localeCompare(a.date || '');
+          return d !== 0 ? d : (b.createdAt || '').localeCompare(a.createdAt || '');
         });
-      }
-      if (extractedPonds.length === 0 && Array.isArray(raw.farms)) {
-        raw.farms.forEach(f => {
-          if (Array.isArray(f.ponds)) extractedPonds = extractedPonds.concat(f.ponds);
-        });
+        latestAvgWeightG = Number(sortedSamp[0].avgWeightG) || latestAvgWeightG;
       }
 
-      extractedPonds.forEach((p, idx) => {
-        if (p.cycleId && !cycles.some(c => c.id === p.cycleId)) {
-          cycles.push({
-            id: p.cycleId,
-            name: p.cycleName || `Cycle ${cycles.length + 1}`,
-            startDate: todayDateISO(),
-            status: 'Active',
-            notes: ''
-          });
-        } else if (!p.cycleId && idx === 0 && cycles.length === 0) {
-          cycles.push({
-            id: 'CYC-DEFAULT',
-            name: 'Cycle 1',
-            startDate: todayDateISO(),
-            status: 'Active',
-            notes: ''
-          });
-        }
-      });
+      const feedingLogs = pondLogs.filter(l => l.type === 'feeding');
+      const totalFeedKg = Number(feedingLogs.reduce((s, l) => s + (Number(l.totalFedKg) || 0), 0).toFixed(3));
 
-      const fallbackCycleId = cycles[0]?.id || '';
-      const today = todayDateISO();
+      const harvestLogs = pondLogs.filter(l => l.type === 'harvest');
+      const totalHarvestKg = Number(harvestLogs.reduce((s, l) => s + (Number(l.totalNetKg) || 0), 0).toFixed(2));
+      const totalHarvestQty = harvestLogs.reduce((s, l) => s + (Number(l.estimatedQty) || 0), 0);
 
-      const ponds = extractedPonds.map((p, idx) => {
-        const sizeM2 = Number(p.sizeM2) || 500;
-        const densityPerM2 = Number(p.densityPerM2) || 25;
-        const intakeQty = Number(p.intakeQty) || Math.round(sizeM2 * densityPerM2);
-        const anchorDate = p.ageUpdatedDate || p.ageBaseDate || today;
-        const baseAge = Math.max(1, Number(p.baseAgeDays ?? p.ageDays) || 1);
-        const elapsed = diffCalendarDays(anchorDate, today);
-        const currentAgeDays = baseAge + elapsed;
+      const balanceQty = Math.max(0, intakeQty - totalHarvestQty);
+      const survivalPct = intakeQty > 0 ? Math.min(100, (totalHarvestQty / intakeQty) * 100) : 0;
 
-        return {
-          id: p.id || `PND-${Date.now()}-${idx}`,
-          cycleId: cycles.some(c => c.id === p.cycleId) ? p.cycleId : fallbackCycleId,
-          pondNo: p.pondNo || `Pond ${idx + 1}`,
-          stage: p.stage === 'Nursery' ? 'Nursery' : 'Grow',
-          sizeM2,
-          densityPerM2,
-          intakeQty,
-          baseAgeDays: baseAge,
-          ageDays: currentAgeDays,
-          ageUpdatedDate: anchorDate,
-          ageBaseDate: anchorDate,
-          avgWeightG: Number(p.avgWeightG) || 1.0,
-          customDailyFeedKg: (p.customDailyFeedKg !== null && p.customDailyFeedKg !== '' && !isNaN(Number(p.customDailyFeedKg)))
-            ? Number(p.customDailyFeedKg)
-            : null,
-          feedMultiplierPct: (p.feedMultiplierPct !== null && p.feedMultiplierPct !== '' && !isNaN(Number(p.feedMultiplierPct)))
-            ? Number(p.feedMultiplierPct)
-            : null,
-          status: p.status || 'Active'
-        };
-      });
-
-      const logs = Array.isArray(raw.logs)
-        ? raw.logs.map(l => ({
-            ...l,
-            cycleId: cycles.some(c => c.id === l.cycleId)
-              ? l.cycleId
-              : (ponds.find(p => p.id === l.pondId)?.cycleId || fallbackCycleId)
-          }))
-        : [];
-
-      const merged = {
-        meta: {
-          ...base.meta,
-          ...(raw.meta || {}),
-          adminPassword: (raw.meta && raw.meta.adminPassword) ? String(raw.meta.adminPassword) : '1234'
-        },
-        cycles,
-        ponds,
-        feedConfig: {
-          ...base.feedConfig,
-          ...(raw.feedConfig || {}),
-          nurseryTable: Array.isArray(raw.feedConfig?.nurseryTable) && raw.feedConfig.nurseryTable.length
-            ? raw.feedConfig.nurseryTable
-            : base.feedConfig.nurseryTable,
-          juvenileTable: Array.isArray(raw.feedConfig?.juvenileTable) && raw.feedConfig.juvenileTable.length
-            ? raw.feedConfig.juvenileTable
-            : base.feedConfig.juvenileTable
-        },
-        logs
+      return {
+        intakeQty,
+        latestAvgWeightG,
+        totalFeedKg,
+        totalHarvestKg,
+        totalHarvestQty,
+        balanceQty,
+        survivalPct,
+        harvestLogs
       };
-
-      applyDailyAgeProgression(merged);
-      return merged;
-    }
-
-    function hasMeaningfulFarmData(stateObj) {
-      if (!stateObj) return false;
-      return (Array.isArray(stateObj.cycles) && stateObj.cycles.length > 0) ||
-             (Array.isArray(stateObj.ponds) && stateObj.ponds.length > 0) ||
-             (Array.isArray(stateObj.logs) && stateObj.logs.length > 0);
-    }
-
-    function mergeFarmStatesNonDestructive(localState, remoteState) {
-      const localNorm = migrateAndNormalizeState(localState);
-      const remoteNorm = migrateAndNormalizeState(remoteState);
-
-      if (!hasMeaningfulFarmData(localNorm)) return remoteNorm;
-      if (!hasMeaningfulFarmData(remoteNorm)) return localNorm;
-
-      const localTs = Date.parse(localNorm.meta?.lastUpdated || 0) || 0;
-      const remoteTs = Date.parse(remoteNorm.meta?.lastUpdated || 0) || 0;
-      const newer = remoteTs >= localTs ? remoteNorm : localNorm;
-      const older = remoteTs >= localTs ? localNorm : remoteNorm;
-
-      const cycleMap = new Map();
-      older.cycles.forEach(c => cycleMap.set(c.id, c));
-      newer.cycles.forEach(c => cycleMap.set(c.id, c));
-
-      const pondMap = new Map();
-      older.ponds.forEach(p => pondMap.set(p.id, p));
-      newer.ponds.forEach(p => pondMap.set(p.id, p));
-
-      const logMap = new Map();
-      older.logs.forEach(l => logMap.set(l.id, l));
-      newer.logs.forEach(l => logMap.set(l.id, l));
-
-      const merged = {
-        meta: {
-          ...older.meta,
-          ...newer.meta,
-          lastUpdated: new Date(Math.max(localTs, remoteTs)).toISOString()
-        },
-        cycles: Array.from(cycleMap.values()),
-        ponds: Array.from(pondMap.values()),
-        feedConfig: newer.feedConfig || older.feedConfig,
-        logs: Array.from(logMap.values())
-      };
-
-      applyDailyAgeProgression(merged);
-      return merged;
-    }
-
-    function loadLocalFarmState() {
-      try {
-        const keysToTry = [LOCAL_STATE_KEY, ...LEGACY_STATE_KEYS];
-        for (const k of keysToTry) {
-          const saved = localStorage.getItem(k);
-          if (saved) {
-            const normalized = migrateAndNormalizeState(JSON.parse(saved));
-            localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(normalized));
-            return normalized;
-          }
-        }
-      } catch (err) {
-        console.warn('Local state load fallback:', err);
-      }
-      return JSON.parse(JSON.stringify(CLEAN_EMPTY_FARM_STATE));
-    }
-
-    function saveLocalFarmState(updateTimestamp = true) {
-      try {
-        applyDailyAgeProgression(appState);
-        if (updateTimestamp) {
-          appState.meta.lastUpdated = new Date().toISOString();
-        }
-        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(appState));
-      } catch (err) {
-        console.error('Failed saving local state:', err);
-      }
     }
 
     // =========================================================================
-    // 4. DROPBOX CONTENT API V2 INTEGRATION (PKCE + CLIENT_SECRET + HYDRATE FIRST)
+    // 4. FEEDING FORMULA ENGINE (NURSERY PL RATIO & JUVENILE WEIGHT RATE)
+    // =========================================================================
+    function getNurseryFormulaParams(ageDays) {
+      const table = (appState.feedConfig && Array.isArray(appState.feedConfig.nurseryTable) && appState.feedConfig.nurseryTable.length > 0)
+        ? [...appState.feedConfig.nurseryTable].sort((a, b) => a.day - b.day)
+        : [
+            { day: 1, weightG: 0.05, ratio: 0.010 },
+            { day: 10, weightG: 0.10, ratio: 0.010 },
+            { day: 20, weightG: 0.50, ratio: 0.040 },
+            { day: 30, weightG: 1.00, ratio: 0.060 },
+            { day: 40, weightG: 1.50, ratio: 0.080 },
+            { day: 50, weightG: 2.00, ratio: 0.120 }
+          ];
+
+      if (ageDays <= table[0].day) {
+        return { avgWeightG: table[0].weightG, ratio: table[0].ratio };
+      }
+      const last = table[table.length - 1];
+      if (ageDays > last.day) {
+        const extraIntervals = (ageDays - last.day) / 10;
+        return {
+          avgWeightG: Number((last.weightG + extraIntervals * 0.50).toFixed(2)),
+          ratio: Number((last.ratio + extraIntervals * 0.040).toFixed(3))
+        };
+      }
+      for (let i = 0; i < table.length - 1; i++) {
+        const cur = table[i];
+        const nxt = table[i + 1];
+        if (ageDays >= cur.day && ageDays <= nxt.day) {
+          const span = nxt.day - cur.day || 1;
+          const t = (ageDays - cur.day) / span;
+          return {
+            avgWeightG: Number((cur.weightG + t * (nxt.weightG - cur.weightG)).toFixed(2)),
+            ratio: Number((cur.ratio + t * (nxt.ratio - cur.ratio)).toFixed(3))
+          };
+        }
+      }
+      return { avgWeightG: last.weightG, ratio: last.ratio };
+    }
+
+    function getJuvenileFeedRatePct(avgWeightG) {
+      const table = (appState.feedConfig && Array.isArray(appState.feedConfig.juvenileTable) && appState.feedConfig.juvenileTable.length > 0)
+        ? [...appState.feedConfig.juvenileTable].sort((a, b) => a.weightG - b.weightG)
+        : [
+            { weightG: 2, ratePct: 6.000 },
+            { weightG: 10, ratePct: 4.788 },
+            { weightG: 20, ratePct: 3.273 },
+            { weightG: 30, ratePct: 1.758 },
+            { weightG: 35, ratePct: 1.000 }
+          ];
+
+      if (avgWeightG <= table[0].weightG) return table[0].ratePct;
+      const last = table[table.length - 1];
+      if (avgWeightG >= last.weightG) return last.ratePct;
+
+      for (let i = 0; i < table.length - 1; i++) {
+        const cur = table[i];
+        const nxt = table[i + 1];
+        if (avgWeightG >= cur.weightG && avgWeightG <= nxt.weightG) {
+          const span = nxt.weightG - cur.weightG || 1;
+          const t = (avgWeightG - cur.weightG) / span;
+          return Number((cur.ratePct + t * (nxt.ratePct - cur.ratePct)).toFixed(3));
+        }
+      }
+      return last.ratePct;
+    }
+
+    function calculatePondDailyFeed(pond) {
+      const metrics = getPondLiveMetrics(pond);
+      const ageDays = getEffectivePondAgeDays(pond);
+      const activeQty = metrics.balanceQty;
+      const cfg = appState.feedConfig || {};
+      const multPct = (pond.feedMultiplierPct !== null && pond.feedMultiplierPct !== '' && !isNaN(Number(pond.feedMultiplierPct)))
+        ? Number(pond.feedMultiplierPct)
+        : 100;
+
+      let feedCode = cfg.growCode || '933p';
+      let baseDailyKg = 0;
+      let formulaExplanation = '';
+
+      if (pond.stage === 'Nursery') {
+        feedCode = ageDays <= 45 ? (cfg.nurseryCode1 || '901') : (cfg.nurseryCode2 || '902');
+        const params = getNurseryFormulaParams(ageDays);
+        baseDailyKg = (params.ratio / 1000) * activeQty;
+        formulaExplanation = `Nursery Day ${ageDays}: Ratio ${params.ratio.toFixed(3)} × ${activeQty.toLocaleString()} pcs`;
+      } else {
+        feedCode = cfg.growCode || '933p';
+        const avgWt = metrics.latestAvgWeightG;
+        const ratePct = getJuvenileFeedRatePct(avgWt);
+        baseDailyKg = ((avgWt * (ratePct / 100)) * activeQty) / 1000;
+        formulaExplanation = `Grow (${avgWt.toFixed(2)}g @ ${ratePct.toFixed(3)}%) × ${activeQty.toLocaleString()} pcs`;
+      }
+
+      if (multPct !== 100) {
+        formulaExplanation += ` × ${multPct}%`;
+      }
+      const requiredKg = Number((baseDailyKg * (multPct / 100)).toFixed(3));
+
+      return {
+        feedCode,
+        requiredKg,
+        formulaExplanation,
+        activeQty,
+        ageDays
+      };
+    }
+
+    // =========================================================================
+    // 5. DROPBOX CLOUD SYNC V2 ENGINE & 1-TAP DEVICE LINK
     // =========================================================================
     function loadDropboxCredentials() {
-      let creds = { refreshToken: '', appKey: '', appSecret: '', accessToken: '', accessTokenExpiresAt: 0 };
+      const defaults = { refreshToken: '', appKey: '', appSecret: '', accessToken: '', lastSync: '' };
       try {
-        const keysToTry = [LOCAL_DBX_KEY, ...LEGACY_DBX_KEYS];
-        for (const k of keysToTry) {
+        const hash = window.location.hash || '';
+        const match = hash.match(/dbx=([^&]+)/);
+        if (match && match[1]) {
+          const decoded = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(match[1])))));
+          if (decoded && typeof decoded === 'object') {
+            const merged = { ...defaults, ...decoded };
+            localStorage.setItem(LOCAL_DBX_KEY, JSON.stringify(merged));
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+            return merged;
+          }
+        }
+      } catch (e) {
+        console.warn('URL hash sync parse skipped:', e);
+      }
+
+      try {
+        for (const k of [LOCAL_DBX_KEY, ...LEGACY_DBX_KEYS]) {
           const raw = localStorage.getItem(k);
           if (raw) {
-            creds = { ...creds, ...JSON.parse(raw) };
-            break;
+            return { ...defaults, ...JSON.parse(raw) };
           }
         }
       } catch (e) {
-        console.warn('Error reading stored Dropbox credentials:', e);
+        console.warn('Dropbox creds read error:', e);
       }
-
-      try {
-        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-        const searchParams = new URLSearchParams(window.location.search);
-        const encodedPayload = hashParams.get('sync') || searchParams.get('sync');
-        if (encodedPayload) {
-          const decodedJson = decodeURIComponent(escape(atob(encodedPayload)));
-          const parsed = JSON.parse(decodedJson);
-          if (parsed && (parsed.refreshToken || parsed.accessToken)) {
-            creds = {
-              refreshToken: (parsed.refreshToken || '').trim(),
-              appKey: (parsed.appKey || '').trim(),
-              appSecret: (parsed.appSecret || '').trim(),
-              accessToken: (parsed.accessToken || '').trim(),
-              accessTokenExpiresAt: 0
-            };
-            localStorage.setItem(LOCAL_DBX_KEY, JSON.stringify(creds));
-            if (window.history && window.history.replaceState) {
-              window.history.replaceState(null, '', window.location.pathname + window.location.search);
-            }
-          }
-        }
-      } catch (e) {
-        console.warn('Failed decoding 1-Tap sync link payload:', e);
-      }
-
-      return creds;
+      return defaults;
     }
 
-    function saveDropboxCredentials(credsObj) {
-      dbxCreds = { ...dbxCreds, ...credsObj };
-      localStorage.setItem(LOCAL_DBX_KEY, JSON.stringify(dbxCreds));
+    function saveDropboxCredentialsToStorage() {
+      try {
+        localStorage.setItem(LOCAL_DBX_KEY, JSON.stringify(dbxCreds));
+      } catch (e) {
+        console.warn('Dropbox creds save error:', e);
+      }
     }
 
     function hasDropboxConfigured() {
       return Boolean((dbxCreds.refreshToken && dbxCreds.appKey) || dbxCreds.accessToken);
     }
 
-    function updateSyncStatusUI(stateType, labelText, detailText = null) {
+    function updateSyncStatusUI(mode, badgeText, detailText) {
       const dot = document.getElementById('sync-dot');
       const label = document.getElementById('sync-label');
       const modalStatus = document.getElementById('dbx-modal-status-text');
       const modalTime = document.getElementById('dbx-last-sync-time');
 
-      if (dot && label) {
-        dot.className = 'w-2 h-2 rounded-full ';
-        if (stateType === 'synced') dot.className += 'bg-emerald-400 shadow-[0_0_8px_#34d399]';
-        else if (stateType === 'syncing') dot.className += 'bg-amber-300 animate-ping';
-        else if (stateType === 'error') dot.className += 'bg-rose-400';
-        else dot.className += 'bg-slate-300';
-        label.textContent = labelText;
+      if (dot) {
+        dot.className = 'w-2 h-2 rounded-full ' + (
+          mode === 'synced' ? 'bg-emerald-400' :
+          mode === 'syncing' ? 'bg-amber-300 animate-ping' :
+          mode === 'error' ? 'bg-rose-400' : 'bg-slate-300'
+        );
       }
-
-      if (modalStatus && detailText) {
-        modalStatus.textContent = detailText;
-      }
-      if (modalTime && stateType === 'synced') {
-        modalTime.textContent = `Last sync: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} (${activeDropboxPath})`;
+      if (label && badgeText) label.textContent = badgeText;
+      if (modalStatus && detailText) modalStatus.textContent = detailText;
+      if (modalTime) {
+        modalTime.textContent = dbxCreds.lastSync ? `Last sync: ${dbxCreds.lastSync}` : 'Last sync: Never';
       }
     }
 
-    async function getValidDropboxAccessToken(forceRefresh = false) {
-      const now = Date.now();
-      if (!forceRefresh && dbxCreds.accessToken && dbxCreds.accessTokenExpiresAt > now + 60000) {
-        return dbxCreds.accessToken;
-      }
-
+    async function getValidDropboxAccessToken() {
       if (dbxCreds.refreshToken && dbxCreds.appKey) {
-        const params = new URLSearchParams();
-        params.append('grant_type', 'refresh_token');
-        params.append('refresh_token', dbxCreds.refreshToken.trim());
-        params.append('client_id', dbxCreds.appKey.trim());
-        if (dbxCreds.appSecret && dbxCreds.appSecret.trim().length > 0) {
-          params.append('client_secret', dbxCreds.appSecret.trim());
+        const bodyParams = new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: dbxCreds.refreshToken.trim(),
+          client_id: dbxCreds.appKey.trim()
+        });
+        if (dbxCreds.appSecret && dbxCreds.appSecret.trim()) {
+          bodyParams.append('client_secret', dbxCreds.appSecret.trim());
         }
-
         const resp = await fetch('https://api.dropboxapi.com/oauth2/token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString()
+          body: bodyParams.toString()
         });
-
         if (!resp.ok) {
-          const errTxt = await resp.text();
-          throw new Error(`OAuth2 token refresh failed (${resp.status}): ${errTxt}`);
+          throw new Error(`OAuth token refresh failed (${resp.status})`);
         }
-
         const tokenData = await resp.json();
-        const newToken = tokenData.access_token;
-        const expiresInSec = Number(tokenData.expires_in) || 14400;
-        saveDropboxCredentials({
-          accessToken: newToken,
-          accessTokenExpiresAt: Date.now() + expiresInSec * 1000
-        });
-        return newToken;
+        if (tokenData.access_token) {
+          dbxCreds.accessToken = tokenData.access_token;
+          saveDropboxCredentialsToStorage();
+          return tokenData.access_token;
+        }
       }
-
-      if (dbxCreds.accessToken && dbxCreds.accessToken.trim().length > 0) {
+      if (dbxCreds.accessToken && dbxCreds.accessToken.trim()) {
         return dbxCreds.accessToken.trim();
       }
-
-      throw new Error('Dropbox credentials not configured.');
+      throw new Error('No Dropbox credentials configured');
     }
 
-    async function pullFromDropbox(manualTrigger = false) {
+    async function pullFromDropbox(manualFeedback = false) {
       if (!hasDropboxConfigured()) {
         hasHydratedFromCloud = true;
         updateSyncStatusUI('local', 'Local', 'Not Connected (Local Storage Active)');
-        if (manualTrigger) showToast('Enter Dropbox credentials first to sync.', 'warning');
-        return false;
+        return;
       }
-      if (isSyncBusy) return false;
+      if (isSyncBusy) return;
       isSyncBusy = true;
-      updateSyncStatusUI('syncing', 'Syncing...', 'Fetching /data/selat_data.json from Dropbox...');
+      updateSyncStatusUI('syncing', 'Syncing...', 'Downloading latest farm data...');
 
       try {
-        let token = await getValidDropboxAccessToken(false);
+        const token = await getValidDropboxAccessToken();
+        let resp = await fetch('https://content.dropboxapi.com/2/files/download', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Dropbox-API-Arg': JSON.stringify({ path: activeDropboxPath })
+          }
+        });
 
-        const tryDownloadPath = async (targetPath, authToken) => {
-          return fetch('https://content.dropboxapi.com/2/files/download', {
+        if (resp.status === 409 && activeDropboxPath === DROPBOX_PRIMARY_PATH) {
+          activeDropboxPath = DROPBOX_FALLBACK_PATH;
+          resp = await fetch('https://content.dropboxapi.com/2/files/download', {
             method: 'POST',
             headers: {
-              'Authorization': `Bearer ${authToken}`,
-              'Dropbox-API-Arg': JSON.stringify({ path: targetPath })
+              'Authorization': `Bearer ${token}`,
+              'Dropbox-API-Arg': JSON.stringify({ path: activeDropboxPath })
             }
           });
-        };
-
-        let response = await tryDownloadPath(activeDropboxPath, token);
-
-        if (response.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
-          token = await getValidDropboxAccessToken(true);
-          response = await tryDownloadPath(activeDropboxPath, token);
         }
 
-        if (response.status === 409 && activeDropboxPath === DROPBOX_PRIMARY_PATH) {
-          const fallbackResp = await tryDownloadPath(DROPBOX_FALLBACK_PATH, token);
-          if (fallbackResp.ok) {
-            activeDropboxPath = DROPBOX_FALLBACK_PATH;
-            response = fallbackResp;
-          }
-        }
-
-        if (response.status === 409) {
+        if (resp.status === 409) {
           hasHydratedFromCloud = true;
-          isSyncBusy = false;
-          if (hasMeaningfulFarmData(appState)) {
-            await pushToDropbox(manualTrigger, true);
-          } else {
-            updateSyncStatusUI('synced', 'Connected', 'Connected • Cloud file ready (empty)');
-            if (manualTrigger) showToast('Connected to Dropbox. Add a Cycle or Pond to initialize /data/selat_data.json.', 'info');
-          }
-          return true;
+          const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          dbxCreds.lastSync = nowStr;
+          saveDropboxCredentialsToStorage();
+          updateSyncStatusUI('synced', 'Synced', 'Connected (Ready for initial upload)');
+          if (manualFeedback) showToast('Connected to Dropbox. Remote file will be created on first save.', 'info');
+          return;
         }
 
-        if (!response.ok) {
-          const errDetail = await response.text();
-          throw new Error(`Dropbox download failed (${response.status}): ${errDetail}`);
+        if (!resp.ok) {
+          throw new Error(`Dropbox download failed (${resp.status})`);
         }
 
-        const apiResultHeader = response.headers.get('Dropbox-API-Result');
+        const apiResultHeader = resp.headers.get('Dropbox-API-Result');
         if (apiResultHeader) {
           try {
             const meta = JSON.parse(apiResultHeader);
-            if (meta.rev) lastDropboxRev = meta.rev;
+            if (meta && meta.rev) lastDropboxRev = meta.rev;
           } catch (_) {}
         }
 
-        const remoteText = await response.text();
-        const remoteJson = JSON.parse(remoteText);
-
-        const mergedState = mergeFarmStatesNonDestructive(appState, remoteJson);
-        appState = mergedState;
-        hasHydratedFromCloud = true;
+        const remoteJson = await resp.json();
+        const remoteNormalized = normalizeFarmState(remoteJson);
+        applyDailyAgeProgression(remoteNormalized);
+        appState = remoteNormalized;
         saveLocalFarmState(false);
 
-        ensureValidCycleFilter();
+        hasHydratedFromCloud = true;
+        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        dbxCreds.lastSync = nowStr;
+        saveDropboxCredentialsToStorage();
+        updateSyncStatusUI('synced', 'Synced', `Connected (${activeDropboxPath})`);
         renderAllUI();
-        updateSyncStatusUI('synced', 'Synced', `Connected • Synced with ${activeDropboxPath}`);
-        if (manualTrigger) showToast(`Fetched latest data from ${activeDropboxPath}`, 'success');
-        return true;
+        if (manualFeedback) showToast('Farm data synced from Dropbox.', 'success');
       } catch (err) {
-        console.error('Dropbox pull error:', err);
+        console.warn('pullFromDropbox error:', err);
         updateSyncStatusUI('error', 'Sync Err', `Sync Error: ${err.message}`);
-        if (manualTrigger) showToast(`Dropbox Sync Error: ${err.message}`, 'error');
-        return false;
+        if (manualFeedback) showToast(`Dropbox pull failed: ${err.message}`, 'error');
       } finally {
         isSyncBusy = false;
       }
     }
 
-    async function pushToDropbox(manualTrigger = false, allowInitialWrite = false) {
+    async function pushToDropbox(manualFeedback = false, forceOverwrite = false) {
       saveLocalFarmState(true);
-
       if (!hasDropboxConfigured()) {
-        updateSyncStatusUI('local', 'Local', 'Saved Locally (Dropbox not configured)');
-        return false;
+        updateSyncStatusUI('local', 'Local', 'Saved Locally (Connect Dropbox for Cloud Sync)');
+        return;
       }
-
-      if (!hasHydratedFromCloud && !allowInitialWrite) {
-        await pullFromDropbox(false);
-        if (!hasHydratedFromCloud) return false;
+      if (!hasHydratedFromCloud && !forceOverwrite) {
+        return;
       }
-
-      if (isSyncBusy) return false;
+      if (isSyncBusy) return;
       isSyncBusy = true;
-      updateSyncStatusUI('syncing', 'Saving...', `Uploading to ${activeDropboxPath}...`);
+      updateSyncStatusUI('syncing', 'Saving...', 'Uploading changes to Dropbox...');
 
       try {
-        let token = await getValidDropboxAccessToken(false);
-        const payloadBody = JSON.stringify(appState, null, 2);
-
-        const doUpload = async (authToken) => {
-          return fetch('https://content.dropboxapi.com/2/files/upload', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${authToken}`,
-              'Content-Type': 'application/octet-stream',
-              'Dropbox-API-Arg': JSON.stringify({
-                path: activeDropboxPath,
-                mode: 'overwrite',
-                autorename: false,
-                mute: true
-              })
-            },
-            body: payloadBody
-          });
-        };
-
-        let resp = await doUpload(token);
-        if (resp.status === 401 && dbxCreds.refreshToken && dbxCreds.appKey) {
-          token = await getValidDropboxAccessToken(true);
-          resp = await doUpload(token);
-        }
+        const token = await getValidDropboxAccessToken();
+        const resp = await fetch('https://content.dropboxapi.com/2/files/upload', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+            'Dropbox-API-Arg': JSON.stringify({
+              path: activeDropboxPath,
+              mode: 'overwrite',
+              autorename: false,
+              mute: true
+            })
+          },
+          body: JSON.stringify(appState, null, 2)
+        });
 
         if (!resp.ok) {
-          const errText = await resp.text();
-          throw new Error(`Dropbox upload failed (${resp.status}): ${errText}`);
+          throw new Error(`Dropbox upload failed (${resp.status})`);
         }
+        const meta = await resp.json();
+        if (meta && meta.rev) lastDropboxRev = meta.rev;
 
-        const uploadMeta = await resp.json();
-        if (uploadMeta && uploadMeta.rev) {
-          lastDropboxRev = uploadMeta.rev;
-        }
         hasHydratedFromCloud = true;
-
-        updateSyncStatusUI('synced', 'Synced', `Connected • Synced with ${activeDropboxPath}`);
-        if (manualTrigger) showToast(`Synced to Dropbox (${activeDropboxPath})`, 'success');
-        return true;
+        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        dbxCreds.lastSync = nowStr;
+        saveDropboxCredentialsToStorage();
+        updateSyncStatusUI('synced', 'Synced', `Connected (${activeDropboxPath})`);
+        if (manualFeedback) showToast('Uploaded farm data to Dropbox.', 'success');
       } catch (err) {
-        console.error('Dropbox push error:', err);
+        console.warn('pushToDropbox error:', err);
         updateSyncStatusUI('error', 'Sync Err', `Upload Error: ${err.message}`);
-        if (manualTrigger) showToast(`Dropbox Upload Error: ${err.message}`, 'error');
-        return false;
+        if (manualFeedback) showToast(`Dropbox push failed: ${err.message}`, 'error');
       } finally {
         isSyncBusy = false;
       }
     }
 
     async function pollDropboxMetadata() {
-      if (!hasDropboxConfigured() || !hasHydratedFromCloud || isSyncBusy) return;
+      if (!hasDropboxConfigured() || isSyncBusy || !hasHydratedFromCloud) return;
       try {
-        const token = await getValidDropboxAccessToken(false);
+        const token = await getValidDropboxAccessToken();
         const resp = await fetch('https://api.dropboxapi.com/2/files/get_metadata', {
           method: 'POST',
           headers: {
@@ -1081,30 +1049,10 @@
         });
         if (!resp.ok) return;
         const meta = await resp.json();
-        if (meta && meta.rev && meta.rev !== lastDropboxRev) {
+        if (meta && meta.rev && lastDropboxRev && meta.rev !== lastDropboxRev) {
           await pullFromDropbox(false);
         }
       } catch (_) {}
-    }
-
-    function generateNewDeviceSyncUrl() {
-      const payload = {
-        refreshToken: (document.getElementById('dbx-refresh-token')?.value || dbxCreds.refreshToken || '').trim(),
-        appKey: (document.getElementById('dbx-app-key')?.value || dbxCreds.appKey || '').trim(),
-        appSecret: (document.getElementById('dbx-app-secret')?.value || dbxCreds.appSecret || '').trim(),
-        accessToken: (document.getElementById('dbx-access-token')?.value || dbxCreds.accessToken || '').trim()
-      };
-      const urlField = document.getElementById('dbx-device-sync-url');
-      if (!urlField) return '';
-      if (!payload.refreshToken && !payload.accessToken) {
-        urlField.value = 'Enter Refresh Token or Access Token above first';
-        return '';
-      }
-      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-      const baseUrl = window.location.origin + window.location.pathname;
-      const fullLink = `${baseUrl}#sync=${encoded}`;
-      urlField.value = fullLink;
-      return fullLink;
     }
 
     function openDropboxModal() {
@@ -1112,285 +1060,69 @@
       document.getElementById('dbx-app-key').value = dbxCreds.appKey || '';
       document.getElementById('dbx-app-secret').value = dbxCreds.appSecret || '';
       document.getElementById('dbx-access-token').value = dbxCreds.accessToken || '';
-      generateNewDeviceSyncUrl();
+      refreshDeviceSyncLinkInput();
       openModal('dropbox-modal');
     }
 
-    async function saveDropboxCredentialsAndConnect() {
-      const refreshToken = document.getElementById('dbx-refresh-token').value.trim();
-      const appKey = document.getElementById('dbx-app-key').value.trim();
-      const appSecret = document.getElementById('dbx-app-secret').value.trim();
-      const accessToken = document.getElementById('dbx-access-token').value.trim();
-
-      if (!refreshToken && !accessToken) {
-        showToast('Please provide a Refresh Token + App Key, or a Direct Access Token.', 'error');
+    function refreshDeviceSyncLinkInput() {
+      const inputEl = document.getElementById('dbx-device-sync-url');
+      if (!inputEl) return;
+      if (!hasDropboxConfigured()) {
+        inputEl.value = 'Configure credentials above to generate link';
         return;
       }
+      const payload = btoa(unescape(encodeURIComponent(JSON.stringify({
+        refreshToken: dbxCreds.refreshToken || '',
+        appKey: dbxCreds.appKey || '',
+        appSecret: dbxCreds.appSecret || '',
+        accessToken: dbxCreds.accessToken || ''
+      }))));
+      const baseUrl = window.location.href.split('#')[0];
+      inputEl.value = `${baseUrl}#dbx=${encodeURIComponent(payload)}`;
+    }
 
-      saveDropboxCredentials({
-        refreshToken,
-        appKey,
-        appSecret,
-        accessToken,
-        accessTokenExpiresAt: 0
-      });
-      hasHydratedFromCloud = false;
-      generateNewDeviceSyncUrl();
+    async function saveDropboxCredentialsAndConnect() {
+      dbxCreds.refreshToken = (document.getElementById('dbx-refresh-token').value || '').trim();
+      dbxCreds.appKey = (document.getElementById('dbx-app-key').value || '').trim();
+      dbxCreds.appSecret = (document.getElementById('dbx-app-secret').value || '').trim();
+      dbxCreds.accessToken = (document.getElementById('dbx-access-token').value || '').trim();
+      saveDropboxCredentialsToStorage();
+      refreshDeviceSyncLinkInput();
+      closeModal('dropbox-modal');
       await pullFromDropbox(true);
     }
 
     function disconnectDropbox() {
-      dbxCreds = { refreshToken: '', appKey: '', appSecret: '', accessToken: '', accessTokenExpiresAt: 0 };
-      localStorage.removeItem(LOCAL_DBX_KEY);
-      LEGACY_DBX_KEYS.forEach(k => localStorage.removeItem(k));
-      lastDropboxRev = null;
-      hasHydratedFromCloud = true;
+      dbxCreds = { refreshToken: '', appKey: '', appSecret: '', accessToken: '', lastSync: '' };
+      saveDropboxCredentialsToStorage();
       document.getElementById('dbx-refresh-token').value = '';
       document.getElementById('dbx-app-key').value = '';
       document.getElementById('dbx-app-secret').value = '';
       document.getElementById('dbx-access-token').value = '';
-      generateNewDeviceSyncUrl();
+      refreshDeviceSyncLinkInput();
       updateSyncStatusUI('local', 'Local', 'Disconnected (Local Storage Active)');
       showToast('Dropbox credentials cleared.', 'info');
     }
 
     function copyDeviceSyncLink() {
-      const link = generateNewDeviceSyncUrl();
-      if (!link) {
-        showToast('Enter Dropbox credentials first to generate a link.', 'warning');
+      const inputEl = document.getElementById('dbx-device-sync-url');
+      if (!inputEl || !hasDropboxConfigured()) {
+        showToast('Save Dropbox credentials first to generate a link.', 'error');
         return;
       }
-      const inputEl = document.getElementById('dbx-device-sync-url');
       inputEl.select();
       inputEl.setSelectionRange(0, 99999);
       try {
         document.execCommand('copy');
-        showToast('1-Tap New Device Sync Link copied to clipboard!', 'success');
-      } catch (e) {
-        showToast('Copy failed. Please copy the link manually.', 'error');
+        showToast('1-Tap Sync Link copied to clipboard!', 'success');
+      } catch (_) {
+        showToast('Unable to copy automatically. Copy the URL from the box.', 'info');
       }
     }
 
     // =========================================================================
-    // 5. FEEDING & FARM METRICS FORMULAS (3 DECIMAL PRECISION)
+    // 6. MODALS, TOASTS, WHATSAPP SHARE & EMPTY-STATE HELPERS
     // =========================================================================
-    function getNurseryFormulaParams(ageDays) {
-      const d = Math.max(1, Number(ageDays) || 1);
-      if (d <= 10) return { avgWeightG: d === 1 ? 0.05 : 0.10, ratio: 0.010 };
-      if (d <= 20) {
-        const t = (d - 10) / 10;
-        return {
-          avgWeightG: Number((0.10 + t * 0.40).toFixed(2)),
-          ratio: Number((0.010 + t * 0.030).toFixed(4))
-        };
-      }
-      if (d <= 30) {
-        const t = (d - 20) / 10;
-        return {
-          avgWeightG: Number((0.50 + t * 0.50).toFixed(2)),
-          ratio: Number((0.040 + t * 0.020).toFixed(4))
-        };
-      }
-      if (d <= 40) {
-        const t = (d - 30) / 10;
-        return {
-          avgWeightG: Number((1.00 + t * 0.50).toFixed(2)),
-          ratio: Number((0.060 + t * 0.020).toFixed(4))
-        };
-      }
-      if (d <= 50) {
-        const t = (d - 40) / 10;
-        return {
-          avgWeightG: Number((1.50 + t * 0.50).toFixed(2)),
-          ratio: Number((0.080 + t * 0.040).toFixed(4))
-        };
-      }
-      const extraSteps = (d - 50) / 10;
-      return {
-        avgWeightG: Number((2.00 + extraSteps * 0.50).toFixed(2)),
-        ratio: Number((0.120 + extraSteps * 0.040).toFixed(4))
-      };
-    }
-
-    function getJuvenileFeedRatePct(avgWeightG) {
-      const w = Math.max(0.1, Number(avgWeightG) || 2);
-      if (w >= 35) return 1.000;
-      if (w <= 2) return 6.000;
-
-      const points = [
-        { w: 2, r: 6.000 },
-        { w: 10, r: 4.788 },
-        { w: 20, r: 3.273 },
-        { w: 30, r: 1.758 },
-        { w: 35, r: 1.000 }
-      ];
-
-      for (let i = 0; i < points.length - 1; i++) {
-        const p1 = points[i];
-        const p2 = points[i + 1];
-        if (w >= p1.w && w <= p2.w) {
-          const ratio = (w - p1.w) / (p2.w - p1.w);
-          return Number((p1.r + ratio * (p2.r - p1.r)).toFixed(3));
-        }
-      }
-      return 1.000;
-    }
-
-    function getRecommendedFeedCode(pond) {
-      const cfg = appState.feedConfig;
-      const effectiveAge = getEffectivePondAgeDays(pond);
-      if (pond.stage === 'Nursery') {
-        return effectiveAge <= 45 ? `${cfg.nurseryCode1} (Nursery D1-45)` : `${cfg.nurseryCode2} (Nursery D45-60+)`;
-      }
-      return `${cfg.growCode} (Grow Pond)`;
-    }
-
-    function getPondLiveMetrics(pond) {
-      const pondLogs = appState.logs.filter(l => l.pondId === pond.id);
-      const totalFeedKg = pondLogs
-        .filter(l => l.type === 'feeding')
-        .reduce((acc, l) => acc + (Number(l.totalFedKg) || 0), 0);
-
-      const harvestLogs = pondLogs.filter(l => l.type === 'harvest');
-      const totalHarvestKg = harvestLogs.reduce((acc, l) => acc + (Number(l.totalNetKg) || 0), 0);
-      const totalHarvestQty = harvestLogs.reduce((acc, l) => acc + (Number(l.estimatedQty) || Math.round((Number(l.totalNetKg) || 0) * 20)), 0);
-
-      const intakeQty = Number(pond.intakeQty) || 0;
-      const balanceQty = Math.max(0, intakeQty - totalHarvestQty);
-      const survivalPct = intakeQty > 0 ? ((totalHarvestQty / intakeQty) * 100) : 0;
-      const effectiveAge = getEffectivePondAgeDays(pond);
-
-      let latestAvgWeightG = Number(pond.avgWeightG || 1.0);
-      if (pond.stage === 'Nursery') {
-        latestAvgWeightG = getNurseryFormulaParams(effectiveAge).avgWeightG;
-      } else {
-        const samplingLogs = pondLogs
-          .filter(l => l.type === 'sampling')
-          .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-        if (samplingLogs.length > 0) {
-          latestAvgWeightG = Number(samplingLogs[0].avgWeightG);
-        }
-      }
-
-      return {
-        intakeQty,
-        totalFeedKg: Number(totalFeedKg.toFixed(3)),
-        totalHarvestKg: Number(totalHarvestKg.toFixed(2)),
-        totalHarvestQty,
-        balanceQty,
-        survivalPct: Number(survivalPct.toFixed(1)),
-        latestAvgWeightG,
-        harvestCount: harvestLogs.length,
-        harvestLogs
-      };
-    }
-
-    function calculatePondDailyFeed(pond) {
-      const metrics = getPondLiveMetrics(pond);
-      const activeQty = metrics.balanceQty > 0 ? metrics.balanceQty : (Number(pond.intakeQty) || 0);
-      const age = getEffectivePondAgeDays(pond);
-      const nurseryParams = pond.stage === 'Nursery' ? getNurseryFormulaParams(age) : null;
-      const weightG = pond.stage === 'Nursery'
-        ? nurseryParams.avgWeightG
-        : (metrics.latestAvgWeightG || Number(pond.avgWeightG) || 1.0);
-
-      let rawRequiredKg = 0;
-      let formulaExplanation = '';
-
-      let baseFormulaKg = 0;
-      let baseExplanation = '';
-      if (pond.stage === 'Nursery') {
-        const { avgWeightG, ratio } = nurseryParams;
-        const product = ratio * activeQty;
-        baseFormulaKg = product > 500 ? (product / 1000) : product;
-        baseExplanation = `Nursery PL Formula (Day ${age}, ~${avgWeightG}g): Ratio ${ratio.toFixed(3)} × ${activeQty.toLocaleString()} PL`;
-      } else {
-        const ratePct = getJuvenileFeedRatePct(weightG);
-        baseFormulaKg = ((weightG * (ratePct / 100)) * activeQty) / 1000;
-        const capNote = weightG >= 35 ? ' • 1% cap (35g+)' : '';
-        baseExplanation = `Juvenile Formula (Day ${age}, ${weightG}g × ${ratePct.toFixed(3)}%${capNote} × ${activeQty.toLocaleString()} pcs)`;
-      }
-
-      const hasMultiplier = pond.feedMultiplierPct !== null && pond.feedMultiplierPct !== '' && !isNaN(Number(pond.feedMultiplierPct));
-      const hasLegacyFixedOverride = pond.customDailyFeedKg !== null && pond.customDailyFeedKg !== '' && !isNaN(Number(pond.customDailyFeedKg));
-
-      if (hasMultiplier) {
-        const multPct = Number(pond.feedMultiplierPct);
-        rawRequiredKg = baseFormulaKg * (multPct / 100);
-        formulaExplanation = `${baseExplanation} × ${multPct}% = ${rawRequiredKg.toFixed(3)} kg`;
-      } else if (hasLegacyFixedOverride) {
-        rawRequiredKg = Number(pond.customDailyFeedKg);
-        formulaExplanation = `Admin Fixed Feed Override: ${rawRequiredKg.toFixed(3)} kg/day`;
-      } else {
-        rawRequiredKg = baseFormulaKg;
-        formulaExplanation = `${baseExplanation} = ${rawRequiredKg.toFixed(3)} kg`;
-      }
-
-      const requiredKg = Number(rawRequiredKg.toFixed(3));
-      const morningKg = Number((requiredKg * 0.30).toFixed(3));
-      const noonKg = Number((requiredKg * 0.20).toFixed(3));
-      const eveningKg = Number((requiredKg - morningKg - noonKg).toFixed(3));
-
-      return {
-        requiredKg,
-        morningKg,
-        noonKg,
-        eveningKg,
-        formulaExplanation,
-        activeQty,
-        weightG,
-        age
-      };
-    }
-
-    // =========================================================================
-    // 6. HELPERS: FILTERED CYCLES/PONDS, MODALS, TOASTS & WHATSAPP
-    // =========================================================================
-    function getVisiblePonds() {
-      if (activeCycleFilter === 'ALL') return appState.ponds;
-      return appState.ponds.filter(p => p.cycleId === activeCycleFilter);
-    }
-
-    function getCycleById(cycleId) {
-      return appState.cycles.find(c => c.id === cycleId) || { id: cycleId || 'UNASSIGNED', name: 'Unassigned Cycle', status: 'Active' };
-    }
-
-    function getPondById(pondId) {
-      return appState.ponds.find(p => p.id === pondId) || null;
-    }
-
-    function ensureValidCycleFilter() {
-      if (activeCycleFilter !== 'ALL' && !appState.cycles.some(c => c.id === activeCycleFilter)) {
-        activeCycleFilter = 'ALL';
-      }
-    }
-
-    function showToast(message, type = 'info') {
-      const container = document.getElementById('toast-container');
-      if (!container) return;
-      const el = document.createElement('div');
-      const colorMap = {
-        success: 'bg-emerald-900 text-white border-emerald-700',
-        error: 'bg-rose-900 text-white border-rose-700',
-        warning: 'bg-amber-900 text-white border-amber-700',
-        info: 'bg-slate-900 text-white border-slate-700'
-      };
-      const iconMap = {
-        success: 'fa-circle-check text-emerald-300',
-        error: 'fa-circle-exclamation text-rose-300',
-        warning: 'fa-triangle-exclamation text-amber-300',
-        info: 'fa-circle-info text-sky-300'
-      };
-      el.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-xs font-bold flex items-center gap-2.5 transition-all duration-300 ${colorMap[type] || colorMap.info}`;
-      el.innerHTML = `<i class="fa-solid ${iconMap[type] || iconMap.info} text-sm shrink-0"></i><span class="leading-snug">${message}</span>`;
-      container.appendChild(el);
-      setTimeout(() => {
-        el.style.opacity = '0';
-        el.style.transform = 'translateY(-6px)';
-        setTimeout(() => el.remove(), 300);
-      }, 3200);
-    }
-
     function openModal(id) {
       const el = document.getElementById(id);
       if (el) el.classList.remove('hidden');
@@ -1401,21 +1133,69 @@
       if (el) el.classList.add('hidden');
     }
 
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      const colors =
+        type === 'success' ? 'bg-emerald-900 text-white border-emerald-700' :
+        type === 'error' ? 'bg-rose-800 text-white border-rose-600' :
+        'bg-slate-900 text-white border-slate-700';
+      const icon =
+        type === 'success' ? 'fa-circle-check text-emerald-300' :
+        type === 'error' ? 'fa-circle-exclamation text-rose-300' :
+        'fa-circle-info text-sky-300';
+
+      toast.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs font-extrabold flex items-center gap-2.5 transition-all duration-200 ${colors}`;
+      toast.innerHTML = `<i class="fa-solid ${icon} text-sm shrink-0"></i><span class="leading-snug">${message}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-6px)';
+        setTimeout(() => toast.remove(), 220);
+      }, 3200);
+    }
+
     function shareTextToWhatsApp(text) {
       const encoded = encodeURIComponent(text);
-      window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer');
+      const waUrl = `https://wa.me/?text=${encoded}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    function renderEmptyPondsNotice(message) {
+      return `
+        <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 text-center space-y-3">
+          <div class="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+            <i class="fa-solid fa-water text-xl"></i>
+          </div>
+          <div class="text-sm font-extrabold text-slate-900">No Ponds Available</div>
+          <p class="text-xs text-slate-500 max-w-xs mx-auto">${message}</p>
+          <button onclick="openRoleModal()" class="px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow-xs">
+            Switch to Admin Mode
+          </button>
+        </div>
+      `;
     }
 
     // =========================================================================
-    // 7. ROLE SWITCHING (USER / ADMIN PASSWORD GATE)
+    // 7. ROLE SWITCHING, TOP CYCLE FILTER BAR & BOTTOM NAVIGATION
     // =========================================================================
     function openRoleModal() {
-      document.getElementById('admin-password-drawer').classList.add('hidden');
-      document.getElementById('admin-pass-input').value = '';
-      const userBtn = document.getElementById('btn-mode-user');
-      const adminBtn = document.getElementById('btn-mode-admin');
-      userBtn.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${currentRole === 'user' ? 'border-emerald-600 bg-emerald-50/60' : 'border-slate-200 bg-white'}`;
-      adminBtn.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${currentRole === 'admin' ? 'border-amber-500 bg-amber-50/60' : 'border-slate-200 bg-white'}`;
+      const btnUser = document.getElementById('btn-mode-user');
+      const btnAdmin = document.getElementById('btn-mode-admin');
+      const drawer = document.getElementById('admin-password-drawer');
+      if (drawer) drawer.classList.add('hidden');
+      if (btnUser) {
+        btnUser.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${
+          currentRole === 'user' ? 'border-emerald-600 bg-emerald-50/50' : 'border-slate-200 bg-white'
+        }`;
+      }
+      if (btnAdmin) {
+        btnAdmin.className = `tap-card p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between gap-2 ${
+          currentRole === 'admin' ? 'border-amber-500 bg-amber-50/50' : 'border-slate-200 bg-white'
+        }`;
+      }
       openModal('role-modal');
     }
 
@@ -1432,87 +1212,31 @@
         return;
       }
       const drawer = document.getElementById('admin-password-drawer');
-      drawer.classList.remove('hidden');
-      setTimeout(() => document.getElementById('admin-pass-input').focus(), 50);
+      const input = document.getElementById('admin-pass-input');
+      if (drawer) drawer.classList.remove('hidden');
+      if (input) {
+        input.value = '';
+        setTimeout(() => input.focus(), 60);
+      }
     }
 
     function verifyAdminPassword() {
-      const entered = document.getElementById('admin-pass-input').value.trim();
+      const entered = (document.getElementById('admin-pass-input')?.value || '').trim();
       const expected = appState.meta.adminPassword || '1234';
-      if (entered === expected) {
-        currentRole = 'admin';
-        closeModal('role-modal');
-        renderAllUI();
-        showToast('Admin Control Panel Unlocked', 'success');
-      } else {
-        showToast('Incorrect Admin Password', 'error');
-        document.getElementById('admin-pass-input').value = '';
-        document.getElementById('admin-pass-input').focus();
+      if (entered !== expected) {
+        showToast('Incorrect Admin password.', 'error');
+        return;
       }
+      currentRole = 'admin';
+      closeModal('role-modal');
+      renderAllUI();
+      showToast('Admin Mode Unlocked', 'success');
     }
 
-    // =========================================================================
-    // 8. TOP CYCLE PILLS & BOTTOM NAVIGATION RENDERING
-    // =========================================================================
     function setCycleFilter(cycleId) {
       activeCycleFilter = cycleId;
-      renderAllUI();
-    }
-
-    function renderTopBarAndCyclePills() {
-      const roleIcon = document.getElementById('role-badge-icon');
-      const roleText = document.getElementById('role-badge-text');
-      const subtitle = document.getElementById('header-subtitle');
-
-      if (currentRole === 'admin') {
-        roleIcon.className = 'fa-solid fa-user-shield text-[11px]';
-        roleText.textContent = 'ADMIN';
-        subtitle.textContent = 'Admin Control Panel • Settings & PDF';
-      } else {
-        roleIcon.className = 'fa-solid fa-user text-[11px]';
-        roleText.textContent = 'USER';
-        subtitle.textContent = 'Selat Aquaculture • Cycle & Pond Ops';
-      }
-
-      const pillsBar = document.getElementById('cycle-pills-bar');
-      const summaryChip = document.getElementById('cycle-summary-chip');
-      const visiblePonds = getVisiblePonds();
-
-      if (activeCycleFilter === 'ALL') {
-        summaryChip.textContent = `All Cycles • ${appState.ponds.length} Ponds`;
-      } else {
-        const c = getCycleById(activeCycleFilter);
-        summaryChip.textContent = `${c.name} • ${visiblePonds.length} Ponds`;
-      }
-
-      const allActive = activeCycleFilter === 'ALL';
-      let html = `
-        <button onclick="setCycleFilter('ALL')"
-          class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 ${
-            allActive
-              ? 'bg-amber-400 text-slate-950 shadow-sm'
-              : 'bg-white/10 hover:bg-white/20 text-emerald-100 border border-white/15'
-          }">
-          <i class="fa-solid fa-layer-group text-[10px]"></i> All Cycles (${appState.ponds.length})
-        </button>
-      `;
-
-      appState.cycles.forEach(c => {
-        const count = appState.ponds.filter(p => p.cycleId === c.id).length;
-        const isSelected = activeCycleFilter === c.id;
-        html += `
-          <button onclick="setCycleFilter('${c.id}')"
-            class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 ${
-              isSelected
-                ? 'bg-amber-400 text-slate-950 shadow-sm'
-                : 'bg-white/10 hover:bg-white/20 text-emerald-100 border border-white/15'
-            }">
-            <i class="fa-solid fa-arrows-rotate text-[10px]"></i> ${c.name} (${count})
-          </button>
-        `;
-      });
-
-      pillsBar.innerHTML = html;
+      renderTopBarAndCyclePills();
+      renderActiveView();
     }
 
     function switchUserTab(tabId) {
@@ -1527,182 +1251,212 @@
       renderActiveView();
     }
 
+    function renderTopBarAndCyclePills() {
+      ensureValidCycleFilter();
+      const badgeIcon = document.getElementById('role-badge-icon');
+      const badgeText = document.getElementById('role-badge-text');
+      const subtitle = document.getElementById('header-subtitle');
+
+      if (currentRole === 'admin') {
+        if (badgeIcon) badgeIcon.className = 'fa-solid fa-user-shield text-[11px]';
+        if (badgeText) badgeText.textContent = 'ADMIN';
+        if (subtitle) subtitle.textContent = 'Selat Aquaculture • Admin Configuration';
+      } else {
+        if (badgeIcon) badgeIcon.className = 'fa-solid fa-user text-[11px]';
+        if (badgeText) badgeText.textContent = 'USER';
+        if (subtitle) subtitle.textContent = 'Selat Aquaculture • Cycle & Pond Ops';
+      }
+
+      const visiblePonds = getVisiblePonds();
+      const chip = document.getElementById('cycle-summary-chip');
+      if (chip) {
+        const cycLabel = activeCycleFilter === 'ALL' ? 'All Cycles' : getCycleById(activeCycleFilter).name;
+        chip.textContent = `${cycLabel} • ${visiblePonds.length} Pond${visiblePonds.length === 1 ? '' : 's'}`;
+      }
+
+      const pillsBar = document.getElementById('cycle-pills-bar');
+      if (!pillsBar) return;
+
+      const allPillActive = activeCycleFilter === 'ALL';
+      const pillsHtml = [
+        `<button onclick="setCycleFilter('ALL')"
+          class="shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 ${
+            allPillActive ? 'bg-amber-400 text-slate-950 shadow-xs' : 'bg-white/10 text-emerald-100 hover:bg-white/20'
+          }">
+          <i class="fa-solid fa-layer-group text-[10px]"></i> All Cycles (${appState.ponds.length})
+        </button>`,
+        ...appState.cycles.map(c => {
+          const count = appState.ponds.filter(p => p.cycleId === c.id).length;
+          const isActive = activeCycleFilter === c.id;
+          return `
+            <button onclick="setCycleFilter('${c.id}')"
+              class="shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition flex items-center gap-1.5 ${
+                isActive ? 'bg-amber-400 text-slate-950 shadow-xs' : 'bg-white/10 text-emerald-100 hover:bg-white/20'
+              }">
+              <i class="fa-solid fa-rotate text-[10px]"></i> ${c.name} (${count})
+            </button>
+          `;
+        })
+      ];
+      pillsBar.innerHTML = pillsHtml.join('');
+    }
+
     function renderBottomNav() {
       const grid = document.getElementById('bottom-nav-grid');
-      if (currentRole === 'user') {
-        grid.className = 'grid grid-cols-6 h-16';
-        const tabs = [
-          { id: 'sampling', label: 'Sampling', icon: 'fa-scale-balanced' },
-          { id: 'feeding', label: 'Feeding', icon: 'fa-bowl-food' },
-          { id: 'harvest', label: 'Harvest', icon: 'fa-basket-shopping' },
-          { id: 'sales', label: 'Sales', icon: 'fa-truck-fast' },
-          { id: 'summary', label: 'Summary', icon: 'fa-chart-pie' },
-          { id: 'logs', label: 'My Logs', icon: 'fa-clock-rotate-left' }
+      if (!grid) return;
+
+      if (currentRole === 'admin') {
+        grid.className = 'grid grid-cols-4 h-16';
+        const adminTabs = [
+          { id: 'cycles', label: 'Cycles', icon: 'fa-arrows-spin' },
+          { id: 'ponds', label: 'Ponds', icon: 'fa-water' },
+          { id: 'feeds', label: 'Feed Rules', icon: 'fa-bowl-food' },
+          { id: 'report', label: 'Print / PDF', icon: 'fa-file-pdf' }
         ];
-        grid.innerHTML = tabs.map(t => {
-          const active = activeUserTab === t.id;
+        grid.innerHTML = adminTabs.map(t => {
+          const active = activeAdminTab === t.id;
           return `
-            <button onclick="switchUserTab('${t.id}')"
+            <button onclick="switchAdminTab('${t.id}')"
               class="flex flex-col items-center justify-center gap-1 transition ${
-                active ? 'text-emerald-700 font-extrabold bg-emerald-50/70' : 'text-slate-500 hover:text-slate-800 font-semibold'
+                active ? 'text-amber-700 bg-amber-50/70 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'
               }">
-              <i class="fa-solid ${t.icon} text-sm ${active ? 'scale-110' : ''} transition-transform"></i>
+              <i class="fa-solid ${t.icon} text-base"></i>
               <span class="text-[10px] tracking-tight">${t.label}</span>
             </button>
           `;
         }).join('');
       } else {
-        grid.className = 'grid grid-cols-4 h-16';
-        const tabs = [
-          { id: 'cycles', label: 'Cycles', icon: 'fa-arrows-spin' },
-          { id: 'ponds', label: 'Ponds & Age', icon: 'fa-water' },
-          { id: 'feeds', label: 'Feed Rules', icon: 'fa-sliders' },
-          { id: 'report', label: 'Print / PDF', icon: 'fa-file-pdf' }
+        grid.className = 'grid grid-cols-6 h-16';
+        const userTabs = [
+          { id: 'sampling', label: 'Sampling', icon: 'fa-scale-balanced' },
+          { id: 'feeding', label: 'Feeding', icon: 'fa-bowl-rice' },
+          { id: 'harvest', label: 'Harvest', icon: 'fa-basket-shopping' },
+          { id: 'sales', label: 'Sales', icon: 'fa-truck-fast' },
+          { id: 'summary', label: 'Summary', icon: 'fa-chart-pie' },
+          { id: 'logs', label: 'My Logs', icon: 'fa-clock-rotate-left' }
         ];
-        grid.innerHTML = tabs.map(t => {
-          const active = activeAdminTab === t.id;
+        grid.innerHTML = userTabs.map(t => {
+          const active = activeUserTab === t.id;
           return `
-            <button onclick="switchAdminTab('${t.id}')"
+            <button onclick="switchUserTab('${t.id}')"
               class="flex flex-col items-center justify-center gap-1 transition ${
-                active ? 'text-amber-700 font-extrabold bg-amber-50/80' : 'text-slate-500 hover:text-slate-800 font-semibold'
+                active ? 'text-emerald-800 bg-emerald-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'
               }">
-              <i class="fa-solid ${t.icon} text-sm ${active ? 'scale-110' : ''} transition-transform"></i>
-              <span class="text-[11px] tracking-tight">${t.label}</span>
+              <i class="fa-solid ${t.icon} text-base"></i>
+              <span class="text-[10px] tracking-tight">${t.label}</span>
             </button>
           `;
         }).join('');
       }
-    }
-
-    function renderAllUI() {
-      applyDailyAgeProgression(appState);
-      renderTopBarAndCyclePills();
-      renderBottomNav();
-      renderActiveView();
     }
 
     function renderActiveView() {
       const container = document.getElementById('main-view-container');
       if (!container) return;
 
-      if (currentRole === 'user') {
+      if (currentRole === 'admin') {
+        if (activeAdminTab === 'cycles') renderAdminCyclesView(container);
+        else if (activeAdminTab === 'ponds') renderAdminPondsView(container);
+        else if (activeAdminTab === 'feeds') renderAdminFeedsView(container);
+        else renderAdminReportView(container);
+      } else {
         if (activeUserTab === 'sampling') renderUserSamplingView(container);
         else if (activeUserTab === 'feeding') renderUserFeedingView(container);
         else if (activeUserTab === 'harvest') renderUserHarvestView(container);
         else if (activeUserTab === 'sales') renderUserSalesView(container);
         else if (activeUserTab === 'summary') renderUserSummaryView(container);
-        else if (activeUserTab === 'logs') renderUserLogsView(container);
-      } else {
-        if (activeAdminTab === 'cycles') renderAdminCyclesView(container);
-        else if (activeAdminTab === 'ponds') renderAdminPondsView(container);
-        else if (activeAdminTab === 'feeds') renderAdminFeedsView(container);
-        else if (activeAdminTab === 'report') renderAdminReportView(container);
+        else renderUserLogsView(container);
       }
     }
 
-    function renderEmptyPondsNotice(actionPrompt = 'Ask Admin to add a Cycle and Pond first.') {
-      return `
-        <div class="bg-white rounded-3xl p-6 text-center border border-slate-200 shadow-sm space-y-3">
-          <div class="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-            <i class="fa-solid fa-water text-xl"></i>
-          </div>
-          <h3 class="text-sm font-extrabold text-slate-900">No Ponds Available</h3>
-          <p class="text-xs text-slate-500 max-w-xs mx-auto">${actionPrompt}</p>
-          <button onclick="openRoleModal()" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs">
-            Switch to Admin Mode
-          </button>
-        </div>
-      `;
+    function renderAllUI() {
+      renderTopBarAndCyclePills();
+      renderBottomNav();
+      renderActiveView();
     }
 
-    function renderTodayTabLogsSection(logType, titleText, accentTheme = 'emerald') {
+    // =========================================================================
+    // 8. SHARED TODAY'S ASCENDING LOG LIST FOR SAMPLING, FEEDING & HARVEST
+    // =========================================================================
+    function renderTodayTabLogsSection(logType, sectionTitle, themeColor) {
       const today = todayDateISO();
       const visiblePondIds = new Set(getVisiblePonds().map(p => p.id));
+      const highlightedId = latestSubmittedLogIds[logType];
 
       const todayLogs = appState.logs
-        .filter(l => l.type === logType && l.date === today)
-        .filter(l => activeCycleFilter === 'ALL' || l.cycleId === activeCycleFilter || (l.pondId && visiblePondIds.has(l.pondId)))
-        .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '') || (a.id || '').localeCompare(b.id || ''));
+        .filter(l => {
+          if (l.type !== logType || l.date !== today) return false;
+          if (activeCycleFilter !== 'ALL') {
+            const matches = l.cycleId === activeCycleFilter || (l.pondId && visiblePondIds.has(l.pondId));
+            if (!matches) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const tA = Date.parse(a.createdAt || '') || 0;
+          const tB = Date.parse(b.createdAt || '') || 0;
+          if (tA !== tB) return tA - tB;
+          return String(a.id).localeCompare(String(b.id));
+        });
 
-      const latestId = latestSubmittedLogIds[logType] || (todayLogs.length > 0 ? todayLogs[todayLogs.length - 1].id : null);
+      const badgePalette =
+        themeColor === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200' :
+        themeColor === 'cyan' ? 'bg-cyan-50 text-cyan-800 border-cyan-200' :
+        'bg-emerald-50 text-emerald-800 border-emerald-200';
 
-      const themeStyles = {
-        emerald: {
-          pill: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-          highlightCard: 'bg-emerald-50/90 border-2 border-emerald-500 shadow-sm',
-          latestTag: 'bg-emerald-600 text-white',
-          valueColor: 'text-emerald-700'
-        },
-        amber: {
-          pill: 'bg-amber-50 text-amber-800 border-amber-200',
-          highlightCard: 'bg-amber-50/90 border-2 border-amber-500 shadow-sm',
-          latestTag: 'bg-amber-500 text-slate-950',
-          valueColor: 'text-amber-700'
-        },
-        cyan: {
-          pill: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-          highlightCard: 'bg-cyan-50/90 border-2 border-cyan-500 shadow-sm',
-          latestTag: 'bg-cyan-600 text-white',
-          valueColor: 'text-cyan-700'
-        }
-      }[accentTheme] || {
-        pill: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-        highlightCard: 'bg-emerald-50/90 border-2 border-emerald-500 shadow-sm',
-        latestTag: 'bg-emerald-600 text-white',
-        valueColor: 'text-emerald-700'
-      };
+      const highlightCardPalette =
+        themeColor === 'amber' ? 'bg-amber-50/90 border-amber-400 ring-1 ring-amber-300' :
+        themeColor === 'cyan' ? 'bg-cyan-50/90 border-cyan-400 ring-1 ring-cyan-300' :
+        'bg-emerald-50/90 border-emerald-400 ring-1 ring-emerald-300';
+
+      const latestBadgePalette =
+        themeColor === 'amber' ? 'bg-amber-500 text-white' :
+        themeColor === 'cyan' ? 'bg-cyan-600 text-white' :
+        'bg-emerald-600 text-white';
 
       return `
         <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-3">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center justify-between">
             <div>
-              <h3 class="text-sm font-extrabold text-slate-900">${titleText}</h3>
-              <p class="text-[11px] text-slate-500">Today (${today}) • Ascending order • Auto-refreshes next day</p>
+              <h3 class="text-sm font-extrabold text-slate-900">${sectionTitle} (${today})</h3>
+              <p class="text-[11px] text-slate-500">Ascending order • Latest entry at bottom • Auto-refreshes tomorrow</p>
             </div>
-            <span class="px-2.5 py-1 rounded-full border text-[11px] font-extrabold shrink-0 ${themeStyles.pill}">
-              ${todayLogs.length} Today
-            </span>
+            <span class="px-2.5 py-1 rounded-full border text-[11px] font-extrabold ${badgePalette}">${todayLogs.length} Today</span>
           </div>
 
-          <div class="space-y-2.5">
+          <div class="space-y-2">
             ${todayLogs.length === 0 ? `
               <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-semibold">
-                No entries submitted today yet. Submit above to log here.
+                No ${logType} logs recorded today yet.
               </div>
             ` : todayLogs.map((log, idx) => {
               const pond = log.pondId ? getPondById(log.pondId) : null;
               const cycle = getCycleById(log.cycleId || pond?.cycleId);
-              const isLatest = log.id === latestId;
-              const timeLabel = log.createdAt
-                ? new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : log.date;
+              const isLatest = Boolean(highlightedId && log.id === highlightedId);
+              const pondTitle = pond ? `${pond.pondNo} • ${cycle.name}` : cycle.name;
 
-              let summaryLine = '';
-              let subLine = '';
-              if (logType === 'sampling') {
-                summaryLine = `Avg Weight: <span class="${themeStyles.valueColor}">${Number(log.avgWeightG).toFixed(2)} g</span> (${log.sampledQty} pcs)`;
-                subLine = `Gross: ${Number(log.grossWeightKg).toFixed(3)} kg • Tare: ${Number(log.emptyBakulKg).toFixed(3)} kg • Net: ${Number(log.netWeightKg).toFixed(3)} kg`;
-              } else if (logType === 'feeding') {
-                summaryLine = `Fed: <span class="${themeStyles.valueColor}">${Number(log.totalFedKg).toFixed(3)} kg</span> <span class="text-slate-500 font-semibold">(Req: ${Number(log.requiredKg || 0).toFixed(3)} kg • ${log.status || 'Complete'})</span>`;
-                subLine = `AM: ${Number(log.morningKg || 0).toFixed(3)} kg • Noon: ${Number(log.noonKg || 0).toFixed(3)} kg • PM: ${Number(log.eveningKg || 0).toFixed(3)} kg`;
-              } else if (logType === 'harvest') {
-                summaryLine = `Net Harvest: <span class="${themeStyles.valueColor}">${Number(log.totalNetKg).toFixed(2)} kg</span> (${Number(log.estimatedQty).toLocaleString()} pcs)`;
-                subLine = `${Array.isArray(log.bakuls) ? log.bakuls.length : 0} bakul(s) • Empty Bakul Tare: ${Number(log.emptyBakulKg || 0).toFixed(3)} kg`;
+              let summaryText = '';
+              if (log.type === 'sampling') {
+                summaryText = `Avg Wt: ${Number(log.avgWeightG).toFixed(2)} g (${log.sampledQty} pcs • Net ${Number(log.netWeightKg).toFixed(3)} kg)`;
+              } else if (log.type === 'feeding') {
+                summaryText = `Fed: ${Number(log.totalFedKg).toFixed(3)} kg (AM ${Number(log.morningKg || 0).toFixed(3)} / Noon ${Number(log.noonKg || 0).toFixed(3)} / PM ${Number(log.eveningKg || 0).toFixed(3)}) • ${log.status || 'Complete'}`;
+              } else if (log.type === 'harvest') {
+                const avgPart = log.avgWeightG ? ` • Avg ${Number(log.avgWeightG).toFixed(2)}g` : '';
+                summaryText = `Net: ${Number(log.totalNetKg).toFixed(2)} kg (${Number(log.estimatedQty).toLocaleString()} pcs${avgPart})`;
               }
 
               return `
-                <div class="p-3.5 rounded-2xl transition ${isLatest ? themeStyles.highlightCard : 'bg-slate-50 border border-slate-200'}">
-                  <div class="flex items-center justify-between gap-2 mb-1">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-extrabold">#${idx + 1}</span>
-                      <span class="text-xs font-extrabold text-slate-900">${pond ? pond.pondNo : 'Pond'}</span>
-                      <span class="text-[11px] font-semibold text-slate-500">• ${cycle.name}</span>
-                      ${isLatest ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${themeStyles.latestTag}">Latest</span>` : ''}
+                <div class="p-3 rounded-2xl border transition flex items-center justify-between gap-2 ${
+                  isLatest ? highlightCardPalette : 'bg-slate-50 border-slate-200'
+                }">
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-[11px] font-extrabold text-slate-900">#${idx + 1} • ${pondTitle}</span>
+                      ${isLatest ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wide ${latestBadgePalette}">LATEST</span>` : ''}
                     </div>
-                    <span class="text-[11px] font-bold text-slate-500 shrink-0">${timeLabel}</span>
+                    <div class="text-xs font-bold text-slate-700">${summaryText}</div>
                   </div>
-                  <div class="text-xs font-extrabold text-slate-900">${summaryLine}</div>
-                  <div class="text-[11px] text-slate-600 mt-0.5">${subLine}</div>
+                  <span class="text-[10px] font-bold text-slate-400 shrink-0">${log.date}</span>
                 </div>
               `;
             }).join('')}
@@ -1712,18 +1466,23 @@
     }
 
     // =========================================================================
-    // 9. USER TAB 1: WEIGHT SAMPLING (GROW PONDS ONLY, 3 DECIMAL SUPPORT)
+    // 9. USER TAB 1: WEIGHT SAMPLING (3 DECIMAL SUPPORT + TODAY'S LOGS)
     // =========================================================================
     function renderUserSamplingView(container) {
-      const visiblePonds = getVisiblePonds().filter(p => p.stage !== 'Nursery');
+      const visiblePonds = getVisiblePonds();
       if (visiblePonds.length === 0) {
-        container.innerHTML = renderEmptyPondsNotice('No Grow ponds available for Weight Sampling in the selected cycle. Nursery ponds use automatic age-based weights.');
+        container.innerHTML = renderEmptyPondsNotice('No ponds available for sampling. Switch to Admin to add Cycles and Ponds.');
         return;
       }
 
-      const firstPond = visiblePonds[0];
-      const firstAge = getEffectivePondAgeDays(firstPond);
-      const firstMetrics = getPondLiveMetrics(firstPond);
+      const selectedPondId = (window._selectedSamplingPondId && visiblePonds.some(p => p.id === window._selectedSamplingPondId))
+        ? window._selectedSamplingPondId
+        : visiblePonds[0].id;
+      window._selectedSamplingPondId = selectedPondId;
+
+      const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
+      const metrics = getPondLiveMetrics(selectedPond);
+      const effectiveAge = getEffectivePondAgeDays(selectedPond);
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1738,7 +1497,7 @@
                   <p class="text-[11px] text-slate-500">Jotform Daily Entry • Auto Average Prawn Weight</p>
                 </div>
               </div>
-              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold">STEP 1</span>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">STEP 1</span>
             </div>
 
             <form onsubmit="submitSamplingForm(event)" class="space-y-3.5">
@@ -1750,64 +1509,67 @@
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
-                  <select id="samp-pond" onchange="onSamplingPondChange()"
+                  <select id="samp-pond" onchange="window._selectedSamplingPondId=this.value; renderActiveView();"
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${visiblePonds.map(p => {
                       const c = getCycleById(p.cycleId);
-                      return `<option value="${p.id}">${p.pondNo} • ${c.name} (${p.stage})</option>`;
+                      return `<option value="${p.id}" ${p.id === selectedPond.id ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
                     }).join('')}
                   </select>
                 </div>
               </div>
 
-              <!-- Live Pond Info Banner (Numbers of Udang & Effective Age) -->
-              <div id="samp-pond-info-card" class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
+              <!-- Live Pond Info Banner -->
+              <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-emerald-800">Numbers of Udang</div>
-                  <div id="samp-info-qty" class="text-sm font-extrabold text-slate-900 mt-0.5">${firstMetrics.balanceQty.toLocaleString()} pcs</div>
+                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Numbers of Udang</div>
+                  <div class="text-xs sm:text-sm font-extrabold text-slate-900 mt-0.5">${metrics.balanceQty.toLocaleString()} pcs</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-emerald-800">Prawn Age (+1/day)</div>
-                  <div id="samp-info-age" class="text-sm font-extrabold text-emerald-700 mt-0.5">Day ${firstAge}</div>
+                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Prawn Age (+1/Day)</div>
+                  <div class="text-xs sm:text-sm font-extrabold text-emerald-800 mt-0.5">Day ${effectiveAge}</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-emerald-800">Current Avg Wt</div>
-                  <div id="samp-info-prev-wt" class="text-sm font-extrabold text-slate-900 mt-0.5">${firstMetrics.latestAvgWeightG.toFixed(2)} g</div>
+                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Current Avg Wt</div>
+                  <div class="text-xs sm:text-sm font-extrabold text-slate-900 mt-0.5">${metrics.latestAvgWeightG.toFixed(2)} g</div>
                 </div>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Weight (kg)</label>
-                  <input type="number" step="0.001" min="0" id="samp-empty-kg" placeholder="0.000" oninput="recalcSamplingPreview()" required
+                  <input type="number" step="0.001" min="0" id="samp-empty-bakul" placeholder="0.000"
+                    oninput="recalcSamplingPreview()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Gross Weight (kg)</label>
-                  <input type="number" step="0.001" min="0" id="samp-gross-kg" placeholder="e.g. 4.250" oninput="recalcSamplingPreview()" required
-                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                  <input type="number" step="0.001" min="0" id="samp-gross-wt" placeholder="0.000"
+                    oninput="recalcSamplingPreview()" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Number of Udang (pcs)</label>
-                  <input type="number" step="1" min="1" id="samp-count-pcs" placeholder="e.g. 100" oninput="recalcSamplingPreview()" required
-                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                  <input type="number" step="1" min="1" id="samp-qty" placeholder="e.g. 100"
+                    oninput="recalcSamplingPreview()" required
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
               </div>
 
-              <!-- Auto Calculated Average Weight Display -->
-              <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+              <!-- Auto Calculated Net Weight & Avg Weight -->
+              <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3">
                 <div>
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net Sample Weight</div>
-                  <div id="samp-net-display" class="text-sm font-extrabold text-amber-300 mt-0.5">0.000 kg</div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Net Sample Weight</div>
+                  <div id="samp-net-preview" class="text-xl font-extrabold text-emerald-300 mt-0.5">0.000 kg</div>
                 </div>
                 <div class="text-right">
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Udang Average Weight</div>
-                  <div id="samp-avg-display" class="text-xl font-extrabold text-white mt-0.5">0.00 g</div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Auto Average Weight</div>
+                  <div id="samp-avg-preview" class="text-xl font-extrabold text-amber-300 mt-0.5">0.00 g</div>
                 </div>
               </div>
 
               <button type="submit" class="w-full py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
-                <i class="fa-solid fa-cloud-arrow-up"></i> Submit Weight Sampling & Sync Dropbox
+                <i class="fa-solid fa-cloud-arrow-up"></i> Submit Sampling & Sync Dropbox
               </button>
             </form>
           </div>
@@ -1817,27 +1579,18 @@
       `;
     }
 
-    function onSamplingPondChange() {
-      const pondId = document.getElementById('samp-pond')?.value;
-      const pond = getPondById(pondId);
-      if (!pond) return;
-      const age = getEffectivePondAgeDays(pond);
-      const metrics = getPondLiveMetrics(pond);
-      document.getElementById('samp-info-qty').textContent = `${metrics.balanceQty.toLocaleString()} pcs`;
-      document.getElementById('samp-info-age').textContent = `Day ${age}`;
-      document.getElementById('samp-info-prev-wt').textContent = `${metrics.latestAvgWeightG.toFixed(2)} g`;
-    }
-
     function recalcSamplingPreview() {
-      const emptyKg = parseFloat(document.getElementById('samp-empty-kg')?.value) || 0;
-      const grossKg = parseFloat(document.getElementById('samp-gross-kg')?.value) || 0;
-      const countPcs = parseInt(document.getElementById('samp-count-pcs')?.value, 10) || 0;
+      const emptyKg = parseFloat(document.getElementById('samp-empty-bakul')?.value) || 0;
+      const grossKg = parseFloat(document.getElementById('samp-gross-wt')?.value) || 0;
+      const qty = parseInt(document.getElementById('samp-qty')?.value, 10) || 0;
 
       const netKg = Math.max(0, grossKg - emptyKg);
-      const avgG = countPcs > 0 ? ((netKg * 1000) / countPcs) : 0;
+      const avgG = qty > 0 ? (netKg * 1000) / qty : 0;
 
-      document.getElementById('samp-net-display').textContent = `${netKg.toFixed(3)} kg`;
-      document.getElementById('samp-avg-display').textContent = `${avgG.toFixed(2)} g`;
+      const netEl = document.getElementById('samp-net-preview');
+      const avgEl = document.getElementById('samp-avg-preview');
+      if (netEl) netEl.textContent = `${netKg.toFixed(3)} kg`;
+      if (avgEl) avgEl.textContent = `${avgG.toFixed(2)} g`;
     }
 
     async function submitSamplingForm(event) {
@@ -1847,22 +1600,17 @@
       const pond = getPondById(pondId);
       if (!pond) return;
 
-      const emptyBakulKg = Number((parseFloat(document.getElementById('samp-empty-kg').value) || 0).toFixed(3));
-      const grossWeightKg = Number((parseFloat(document.getElementById('samp-gross-kg').value) || 0).toFixed(3));
-      const sampledQty = parseInt(document.getElementById('samp-count-pcs').value, 10) || 0;
+      const emptyBakulKg = Number((parseFloat(document.getElementById('samp-empty-bakul').value) || 0).toFixed(3));
+      const grossWeightKg = Number((parseFloat(document.getElementById('samp-gross-wt').value) || 0).toFixed(3));
+      const sampledQty = parseInt(document.getElementById('samp-qty').value, 10) || 0;
 
-      if (grossWeightKg <= emptyBakulKg) {
-        showToast('Gross Weight must be greater than Empty Bakul Weight.', 'error');
-        return;
-      }
-      if (sampledQty <= 0) {
-        showToast('Please enter a valid Number of Udang.', 'error');
+      if (grossWeightKg <= emptyBakulKg || sampledQty <= 0) {
+        showToast('Gross weight must exceed empty bakul weight and Udang qty must be > 0.', 'error');
         return;
       }
 
       const netWeightKg = Number((grossWeightKg - emptyBakulKg).toFixed(3));
       const avgWeightG = Number(((netWeightKg * 1000) / sampledQty).toFixed(2));
-
       pond.avgWeightG = avgWeightG;
 
       const newLogId = `LOG-${Date.now()}`;
@@ -1882,24 +1630,30 @@
         createdAt: new Date().toISOString()
       });
 
-      showToast(`Sampling saved: ${pond.pondNo} Avg Weight = ${avgWeightG.toFixed(2)}g`, 'success');
+      showToast(`Sampling saved: Avg ${avgWeightG.toFixed(2)} g (${pond.pondNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
     }
 
     // =========================================================================
-    // 10. USER TAB 2: DAILY FEEDING (3 DECIMAL PRECISION + SPLIT 30/20/50%)
+    // 10. USER TAB 2: DAILY FEEDING (3X SESSIONS + FORMULA + TODAY'S LOGS)
     // =========================================================================
     function renderUserFeedingView(container) {
       const visiblePonds = getVisiblePonds();
       if (visiblePonds.length === 0) {
-        container.innerHTML = renderEmptyPondsNotice('No ponds found in the selected cycle. Switch to Admin or select "All Cycles".');
+        container.innerHTML = renderEmptyPondsNotice('No ponds available for feeding. Switch to Admin to add Cycles and Ponds.');
         return;
       }
 
-      const selectedPond = visiblePonds[0];
+      const selectedPondId = (window._selectedFeedingPondId && visiblePonds.some(p => p.id === window._selectedFeedingPondId))
+        ? window._selectedFeedingPondId
+        : visiblePonds[0].id;
+      window._selectedFeedingPondId = selectedPondId;
+
+      const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
+      const metrics = getPondLiveMetrics(selectedPond);
       const feedCalc = calculatePondDailyFeed(selectedPond);
-      const feedCode = getRecommendedFeedCode(selectedPond);
+      const splitEachKg = (feedCalc.requiredKg / 3).toFixed(3);
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1907,17 +1661,17 @@
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div class="flex items-center gap-2.5">
                 <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <i class="fa-solid fa-bowl-food text-lg"></i>
+                  <i class="fa-solid fa-bowl-rice text-lg"></i>
                 </div>
                 <div>
-                  <h2 class="text-base font-extrabold text-slate-900">Daily Feeding</h2>
-                  <p class="text-[11px] text-slate-500">30% Morning • 20% Noon • 50% Evening Split</p>
+                  <h2 class="text-base font-extrabold text-slate-900">Daily Feeding Entry</h2>
+                  <p class="text-[11px] text-slate-500">3x Daily Schedule • Auto Feed Type & Required kg</p>
                 </div>
               </div>
-              <span id="feed-code-badge" class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold">${feedCode}</span>
+              <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold">FEED ${feedCalc.feedCode}</span>
             </div>
 
-            <form onsubmit="submitDailyFeedingForm(event)" class="space-y-3.5">
+            <form onsubmit="submitFeedingForm(event)" class="space-y-3.5">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Date (Auto)</label>
@@ -1925,110 +1679,81 @@
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-bold" />
                 </div>
                 <div>
-                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
-                  <select id="feed-pond" onchange="onFeedingPondChange()"
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond Number</label>
+                  <select id="feed-pond" onchange="window._selectedFeedingPondId=this.value; renderActiveView();"
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${visiblePonds.map(p => {
                       const c = getCycleById(p.cycleId);
-                      return `<option value="${p.id}">${p.pondNo} • ${c.name} (${p.stage})</option>`;
+                      return `<option value="${p.id}" ${p.id === selectedPond.id ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
                     }).join('')}
                   </select>
                 </div>
               </div>
 
-              <!-- Pond Population & Effective Age Strip -->
-              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <div class="text-[10px] font-bold uppercase text-slate-500">Numbers of Prawn</div>
-                  <div id="feed-info-qty" class="text-sm font-extrabold text-slate-900 mt-0.5">${feedCalc.activeQty.toLocaleString()} pcs</div>
-                </div>
-                <div>
-                  <div class="text-[10px] font-bold uppercase text-slate-500">Prawn Age (+1/day)</div>
-                  <div id="feed-info-age" class="text-sm font-extrabold text-emerald-700 mt-0.5">Day ${feedCalc.age}</div>
-                </div>
-                <div>
-                  <div class="text-[10px] font-bold uppercase text-slate-500">Avg Weight</div>
-                  <div id="feed-info-wt" class="text-sm font-extrabold text-slate-900 mt-0.5">${feedCalc.weightG.toFixed(2)} g</div>
-                </div>
-              </div>
-
-              <!-- Daily Required Feed Card (3 Decimal Places) -->
-              <div class="p-4 rounded-2xl bg-gradient-to-br from-emerald-900 to-teal-800 text-white space-y-3 shadow-sm">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-200">Daily Required Feed (100%)</div>
-                    <div id="feed-req-total" class="text-2xl font-extrabold text-amber-300 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
-                  </div>
-                  <button type="button" onclick="autoFillRecommendedSplit()"
-                    class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] shadow-xs">
-                    Fill Recommended
-                  </button>
-                </div>
-                <p id="feed-formula-note" class="text-[11px] text-emerald-100/90 leading-snug">${feedCalc.formulaExplanation}</p>
-
-                <!-- 30% / 20% / 50% Recommended Split Boxes -->
-                <div class="grid grid-cols-3 gap-2 pt-1">
-                  <div class="p-2.5 rounded-xl bg-white/10 border border-white/10 text-center">
-                    <div class="text-[10px] font-bold text-emerald-200">7–8 AM (30%)</div>
-                    <div id="feed-split-am" class="text-xs font-extrabold text-white mt-0.5">${feedCalc.morningKg.toFixed(3)} kg</div>
-                  </div>
-                  <div class="p-2.5 rounded-xl bg-white/10 border border-white/10 text-center">
-                    <div class="text-[10px] font-bold text-emerald-200">12–1 PM (20%)</div>
-                    <div id="feed-split-noon" class="text-xs font-extrabold text-white mt-0.5">${feedCalc.noonKg.toFixed(3)} kg</div>
-                  </div>
-                  <div class="p-2.5 rounded-xl bg-white/10 border border-white/10 text-center">
-                    <div class="text-[10px] font-bold text-emerald-200">6–7 PM (50%)</div>
-                    <div id="feed-split-pm" class="text-xs font-extrabold text-white mt-0.5">${feedCalc.eveningKg.toFixed(3)} kg</div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Confirm Actual Feed Input (e.g. placeholders, 3 decimal places) -->
-              <div class="space-y-2.5">
+              <!-- Auto Feeding Formula Card -->
+              <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-1.5">
                 <div class="flex items-center justify-between">
-                  <label class="text-xs font-extrabold text-slate-900">Confirm Actual Feed Given (kg)</label>
-                  <span id="feed-actual-total-badge" class="text-xs font-extrabold text-emerald-700">Total: 0.000 kg</span>
+                  <span class="text-[11px] font-extrabold text-amber-950">
+                    Feed Type: <span class="px-2 py-0.5 rounded-md bg-amber-400/40 text-amber-950">${feedCalc.feedCode}</span>
+                  </span>
+                  <span class="text-xs font-extrabold text-amber-900">Required: ${feedCalc.requiredKg.toFixed(3)} kg/day</span>
                 </div>
-
-                <div class="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 mb-1">7–8 AM (kg)</label>
-                    <input type="number" step="0.001" min="0" id="feed-in-am"
-                      placeholder="e.g. ${feedCalc.morningKg.toFixed(3)}"
-                      oninput="recalcActualFeedTotal()"
-                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 mb-1">12–1 PM (kg)</label>
-                    <input type="number" step="0.001" min="0" id="feed-in-noon"
-                      placeholder="e.g. ${feedCalc.noonKg.toFixed(3)}"
-                      oninput="recalcActualFeedTotal()"
-                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 mb-1">6–7 PM (kg)</label>
-                    <input type="number" step="0.001" min="0" id="feed-in-pm"
-                      placeholder="e.g. ${feedCalc.eveningKg.toFixed(3)}"
-                      oninput="recalcActualFeedTotal()"
-                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
-                  </div>
+                <div class="text-[11px] text-amber-900/80 font-semibold">
+                  ${feedCalc.formulaExplanation} • Balance: ${metrics.balanceQty.toLocaleString()} pcs
                 </div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feed Status</label>
-                  <select id="feed-status" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
-                    <option value="Complete">Complete (100% Done)</option>
-                    <option value="Partial / In Progress">Partial / In Progress</option>
-                  </select>
-                </div>
-                <div class="flex items-end">
-                  <button type="submit" class="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5">
-                    <i class="fa-solid fa-check-double"></i> Confirm & Sync
+                <div class="pt-1 flex items-center justify-between">
+                  <span class="text-[10px] font-bold text-slate-600">Suggested 3x Split: ~${splitEachKg} kg / session</span>
+                  <button type="button" onclick="autoFillSuggestedFeed('${splitEachKg}')"
+                    class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">
+                    Auto-Fill 3x Split
                   </button>
                 </div>
               </div>
+
+              <!-- 3 Daily Sessions -->
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">1. Morning (7–8 AM)</label>
+                  <input type="number" step="0.001" min="0" id="feed-am" placeholder="0.000"
+                    oninput="recalcFeedingTotal()"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">2. Noon (12–1 PM)</label>
+                  <input type="number" step="0.001" min="0" id="feed-noon" placeholder="0.000"
+                    oninput="recalcFeedingTotal()"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">3. Evening (6–7 PM)</label>
+                  <input type="number" step="0.001" min="0" id="feed-pm" placeholder="0.000"
+                    oninput="recalcFeedingTotal()"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feeding Status</label>
+                <select id="feed-status" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
+                  <option value="Complete">Complete</option>
+                  <option value="Partial / In Progress">Partial / In Progress</option>
+                </select>
+              </div>
+
+              <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Daily Formula Target</div>
+                  <div class="text-sm font-extrabold text-amber-300 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
+                </div>
+                <div class="text-right">
+                  <div class="text-[10px] font-bold uppercase text-slate-400">Total Fed Today</div>
+                  <div id="feed-total-preview" class="text-xl font-extrabold text-emerald-300 mt-0.5">0.000 kg</div>
+                </div>
+              </div>
+
+              <button type="submit" class="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
+                <i class="fa-solid fa-cloud-arrow-up"></i> Submit Feeding Log & Sync Dropbox
+              </button>
             </form>
           </div>
 
@@ -2037,67 +1762,44 @@
       `;
     }
 
-    function onFeedingPondChange() {
-      const pondId = document.getElementById('feed-pond')?.value;
-      const pond = getPondById(pondId);
-      if (!pond) return;
-      const calc = calculatePondDailyFeed(pond);
-      document.getElementById('feed-code-badge').textContent = getRecommendedFeedCode(pond);
-      document.getElementById('feed-info-qty').textContent = `${calc.activeQty.toLocaleString()} pcs`;
-      document.getElementById('feed-info-age').textContent = `Day ${calc.age}`;
-      document.getElementById('feed-info-wt').textContent = `${calc.weightG.toFixed(2)} g`;
-      document.getElementById('feed-req-total').textContent = `${calc.requiredKg.toFixed(3)} kg`;
-      document.getElementById('feed-formula-note').textContent = calc.formulaExplanation;
-      document.getElementById('feed-split-am').textContent = `${calc.morningKg.toFixed(3)} kg`;
-      document.getElementById('feed-split-noon').textContent = `${calc.noonKg.toFixed(3)} kg`;
-      document.getElementById('feed-split-pm').textContent = `${calc.eveningKg.toFixed(3)} kg`;
-
-      const amInput = document.getElementById('feed-in-am');
-      const noonInput = document.getElementById('feed-in-noon');
-      const pmInput = document.getElementById('feed-in-pm');
-      amInput.placeholder = `e.g. ${calc.morningKg.toFixed(3)}`;
-      noonInput.placeholder = `e.g. ${calc.noonKg.toFixed(3)}`;
-      pmInput.placeholder = `e.g. ${calc.eveningKg.toFixed(3)}`;
+    function autoFillSuggestedFeed(splitVal) {
+      const amEl = document.getElementById('feed-am');
+      const noonEl = document.getElementById('feed-noon');
+      const pmEl = document.getElementById('feed-pm');
+      if (amEl) amEl.value = splitVal;
+      if (noonEl) noonEl.value = splitVal;
+      if (pmEl) pmEl.value = splitVal;
+      recalcFeedingTotal();
     }
 
-    function autoFillRecommendedSplit() {
-      const pondId = document.getElementById('feed-pond')?.value;
-      const pond = getPondById(pondId);
-      if (!pond) return;
-      const calc = calculatePondDailyFeed(pond);
-      document.getElementById('feed-in-am').value = calc.morningKg.toFixed(3);
-      document.getElementById('feed-in-noon').value = calc.noonKg.toFixed(3);
-      document.getElementById('feed-in-pm').value = calc.eveningKg.toFixed(3);
-      recalcActualFeedTotal();
-    }
-
-    function recalcActualFeedTotal() {
-      const am = parseFloat(document.getElementById('feed-in-am')?.value) || 0;
-      const noon = parseFloat(document.getElementById('feed-in-noon')?.value) || 0;
-      const pm = parseFloat(document.getElementById('feed-in-pm')?.value) || 0;
+    function recalcFeedingTotal() {
+      const am = parseFloat(document.getElementById('feed-am')?.value) || 0;
+      const noon = parseFloat(document.getElementById('feed-noon')?.value) || 0;
+      const pm = parseFloat(document.getElementById('feed-pm')?.value) || 0;
       const total = am + noon + pm;
-      document.getElementById('feed-actual-total-badge').textContent = `Total: ${total.toFixed(3)} kg`;
+      const el = document.getElementById('feed-total-preview');
+      if (el) el.textContent = `${total.toFixed(3)} kg`;
     }
 
-    async function submitDailyFeedingForm(event) {
+    async function submitFeedingForm(event) {
       event.preventDefault();
       const date = document.getElementById('feed-date').value;
       const pondId = document.getElementById('feed-pond').value;
       const pond = getPondById(pondId);
       if (!pond) return;
 
-      const calc = calculatePondDailyFeed(pond);
-      const morningKg = Number((parseFloat(document.getElementById('feed-in-am').value) || 0).toFixed(3));
-      const noonKg = Number((parseFloat(document.getElementById('feed-in-noon').value) || 0).toFixed(3));
-      const eveningKg = Number((parseFloat(document.getElementById('feed-in-pm').value) || 0).toFixed(3));
+      const morningKg = Number((parseFloat(document.getElementById('feed-am').value) || 0).toFixed(3));
+      const noonKg = Number((parseFloat(document.getElementById('feed-noon').value) || 0).toFixed(3));
+      const eveningKg = Number((parseFloat(document.getElementById('feed-pm').value) || 0).toFixed(3));
       const totalFedKg = Number((morningKg + noonKg + eveningKg).toFixed(3));
       const status = document.getElementById('feed-status').value;
 
       if (totalFedKg <= 0) {
-        showToast('Please enter at least one feed amount (kg) before submitting.', 'error');
+        showToast('Enter feed weight for at least one feeding session.', 'error');
         return;
       }
 
+      const feedCalc = calculatePondDailyFeed(pond);
       const newLogId = `LOG-${Date.now()}`;
       latestSubmittedLogIds.feeding = newLogId;
 
@@ -2107,8 +1809,8 @@
         date,
         pondId: pond.id,
         cycleId: pond.cycleId,
-        feedCode: getRecommendedFeedCode(pond),
-        requiredKg: calc.requiredKg,
+        feedCode: feedCalc.feedCode,
+        requiredKg: feedCalc.requiredKg,
         morningKg,
         noonKg,
         eveningKg,
@@ -2117,13 +1819,13 @@
         createdAt: new Date().toISOString()
       });
 
-      showToast(`Feeding logged (${totalFedKg.toFixed(3)} kg) for ${pond.pondNo}`, 'success');
+      showToast(`Feeding logged: ${totalFedKg.toFixed(3)} kg (${pond.pondNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
     }
 
     // =========================================================================
-    // 11. USER TAB 3: HARVEST (MULTI-BAKUL + 20 PCS/KG AUTO ESTIMATE)
+    // 11. USER TAB 3: HARVEST (MULTI-BAKUL + 20 PCS/KG + NURSERY AVG WT)
     // =========================================================================
     function renderUserHarvestView(container) {
       const visiblePonds = getVisiblePonds();
@@ -2134,6 +1836,14 @@
       if (!Array.isArray(harvestBakulWeights) || harvestBakulWeights.length === 0) {
         harvestBakulWeights = [''];
       }
+
+      const selectedPondId = (harvestFormDraft.pondId && visiblePonds.some(p => p.id === harvestFormDraft.pondId))
+        ? harvestFormDraft.pondId
+        : visiblePonds[0].id;
+      harvestFormDraft.pondId = selectedPondId;
+      const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
+      const isNurseryPond = selectedPond && selectedPond.stage === 'Nursery';
+      const dateVal = harvestFormDraft.date || todayDateISO();
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -2155,16 +1865,16 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Date (Auto)</label>
-                  <input type="date" id="harv-date" value="${todayDateISO()}" required
+                  <input type="date" id="harv-date" value="${dateVal}" onchange="captureHarvestFormDraft()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-bold" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond Number</label>
-                  <select id="harv-pond"
+                  <select id="harv-pond" onchange="onHarvestPondChange()"
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${visiblePonds.map(p => {
                       const c = getCycleById(p.cycleId);
-                      return `<option value="${p.id}">${p.pondNo} • ${c.name}</option>`;
+                      return `<option value="${p.id}" ${p.id === selectedPondId ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
                     }).join('')}
                   </select>
                 </div>
@@ -2172,7 +1882,8 @@
 
               <div>
                 <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Tare Weight (kg per bakul)</label>
-                <input type="number" step="0.001" min="0" id="harv-empty-bakul" placeholder="0.000" oninput="recalcHarvestTotals()" required
+                <input type="number" step="0.001" min="0" id="harv-empty-bakul" value="${harvestFormDraft.emptyBakul}" placeholder="0.000"
+                  oninput="captureHarvestFormDraft(); recalcHarvestTotals();" required
                   class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
               </div>
 
@@ -2203,6 +1914,31 @@
                 </div>
               </div>
 
+              ${isNurseryPond ? `
+                <!-- Nursery Pond Condition: Calculate Average Weight = (Gross Weight - Empty Bakul) / pcs -->
+                <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-extrabold text-amber-950">
+                      <i class="fa-solid fa-scale-balanced mr-1 text-amber-700"></i>Nursery Pond Avg Weight Check
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full bg-amber-400/30 text-amber-900 text-[10px] font-extrabold">NURSERY CONDITION</span>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                    <div>
+                      <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Number of Udang (pcs)</label>
+                      <input type="number" step="1" min="1" id="harv-nursery-pcs" value="${harvestFormDraft.sampledPcs}" placeholder="e.g. 500"
+                        oninput="captureHarvestFormDraft(); recalcHarvestTotals();"
+                        class="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs font-extrabold" />
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between">
+                      <span class="text-[10px] font-bold uppercase text-slate-500">Avg Weight</span>
+                      <span id="harv-nursery-avg-wt" class="text-sm font-extrabold text-amber-800">0.00 g</span>
+                    </div>
+                  </div>
+                  <p class="text-[10px] text-amber-900/80">Formula: (Gross Weight − Empty Bakul) ÷ pcs = Average Weight (g)</p>
+                </div>
+              ` : ''}
+
               <!-- Auto Display Total Net Weight & Qty -->
               <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3">
                 <div>
@@ -2227,12 +1963,30 @@
       recalcHarvestTotals();
     }
 
+    function captureHarvestFormDraft() {
+      const dateEl = document.getElementById('harv-date');
+      const pondEl = document.getElementById('harv-pond');
+      const emptyEl = document.getElementById('harv-empty-bakul');
+      const pcsEl = document.getElementById('harv-nursery-pcs');
+      if (dateEl) harvestFormDraft.date = dateEl.value;
+      if (pondEl) harvestFormDraft.pondId = pondEl.value;
+      if (emptyEl) harvestFormDraft.emptyBakul = emptyEl.value;
+      if (pcsEl) harvestFormDraft.sampledPcs = pcsEl.value;
+    }
+
+    function onHarvestPondChange() {
+      captureHarvestFormDraft();
+      renderActiveView();
+    }
+
     function addHarvestBakulRow() {
+      captureHarvestFormDraft();
       harvestBakulWeights.push('');
       renderActiveView();
     }
 
     function removeHarvestBakulRow(idx) {
+      captureHarvestFormDraft();
       harvestBakulWeights.splice(idx, 1);
       renderActiveView();
     }
@@ -2256,6 +2010,14 @@
       const qtyEl = document.getElementById('harv-total-qty');
       if (netEl) netEl.textContent = `${totalNet.toFixed(2)} kg`;
       if (qtyEl) qtyEl.textContent = `${estQty.toLocaleString()} pcs`;
+
+      const nurseryPcsEl = document.getElementById('harv-nursery-pcs');
+      const nurseryAvgEl = document.getElementById('harv-nursery-avg-wt');
+      if (nurseryPcsEl && nurseryAvgEl) {
+        const pcs = parseInt(nurseryPcsEl.value, 10) || 0;
+        const avgWeightG = (pcs > 0 && totalNet > 0) ? ((totalNet * 1000) / pcs) : 0;
+        nurseryAvgEl.textContent = `${avgWeightG.toFixed(2)} g`;
+      }
     }
 
     async function submitHarvestForm(event) {
@@ -2276,7 +2038,19 @@
       }
 
       const totalNetKg = Number(validBakuls.reduce((sum, g) => sum + (g - emptyBakulKg), 0).toFixed(2));
-      const estimatedQty = Math.round(totalNetKg * 20);
+      let estimatedQty = Math.round(totalNetKg * 20);
+      let nurserySampledPcs = null;
+      let nurseryAvgWeightG = null;
+
+      if (pond.stage === 'Nursery') {
+        const pcsInput = parseInt(document.getElementById('harv-nursery-pcs')?.value, 10) || 0;
+        if (pcsInput > 0) {
+          nurserySampledPcs = pcsInput;
+          nurseryAvgWeightG = Number(((totalNetKg * 1000) / pcsInput).toFixed(2));
+          estimatedQty = pcsInput;
+          pond.avgWeightG = nurseryAvgWeightG;
+        }
+      }
 
       const newLogId = `LOG-${Date.now()}`;
       latestSubmittedLogIds.harvest = newLogId;
@@ -2291,11 +2065,14 @@
         bakuls: validBakuls,
         totalNetKg,
         estimatedQty,
+        ...(nurserySampledPcs ? { sampledQty: nurserySampledPcs, avgWeightG: nurseryAvgWeightG } : {}),
         createdAt: new Date().toISOString()
       });
 
       harvestBakulWeights = [''];
-      showToast(`Harvest saved: ${totalNetKg.toFixed(2)} kg (${estimatedQty.toLocaleString()} pcs)`, 'success');
+      harvestFormDraft = { date: todayDateISO(), pondId: pond.id, emptyBakul: '', sampledPcs: '' };
+      const avgNote = nurseryAvgWeightG ? ` • Avg Wt: ${nurseryAvgWeightG.toFixed(2)}g` : '';
+      showToast(`Harvest saved: ${totalNetKg.toFixed(2)} kg (${estimatedQty.toLocaleString()} pcs${avgNote})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
     }
@@ -2307,7 +2084,8 @@
       if (!Array.isArray(salesBakulWeights) || salesBakulWeights.length === 0) {
         salesBakulWeights = [''];
       }
-      const defaultCycleId = activeCycleFilter !== 'ALL' ? activeCycleFilter : (appState.cycles[0]?.id || '');
+      const defaultCycleId = salesFormDraft.cycleId || (activeCycleFilter !== 'ALL' ? activeCycleFilter : (appState.cycles[0]?.id || ''));
+      const salesDateVal = salesFormDraft.date || todayDateISO();
       const salesLogs = appState.logs.filter(l => {
         if (l.type !== 'sales') return false;
         if (activeCycleFilter !== 'ALL' && l.cycleId && l.cycleId !== activeCycleFilter) return false;
@@ -2334,12 +2112,13 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Date (Auto)</label>
-                  <input type="date" id="sales-date" value="${todayDateISO()}" required
+                  <input type="date" id="sales-date" value="${salesDateVal}" onchange="captureSalesFormDraft()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-bold" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Lorry Number</label>
-                  <input type="text" id="sales-lorry" placeholder="e.g. NDK 8842" required
+                  <input type="text" id="sales-lorry" value="${salesFormDraft.lorryNo}" placeholder="e.g. NDK 8842"
+                    oninput="captureSalesFormDraft()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold uppercase" />
                 </div>
               </div>
@@ -2347,7 +2126,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Cycle Reference</label>
-                  <select id="sales-cycle" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
+                  <select id="sales-cycle" onchange="captureSalesFormDraft()" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${appState.cycles.length > 0
                       ? appState.cycles.map(c => `<option value="${c.id}" ${c.id === defaultCycleId ? 'selected' : ''}>${c.name}</option>`).join('')
                       : `<option value="">General Sales</option>`
@@ -2356,7 +2135,8 @@
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Weight (kg)</label>
-                  <input type="number" step="0.001" min="0" id="sales-empty-bakul" placeholder="0.000" oninput="recalcSalesTotals()" required
+                  <input type="number" step="0.001" min="0" id="sales-empty-bakul" value="${salesFormDraft.emptyBakul}" placeholder="0.000"
+                    oninput="captureSalesFormDraft(); recalcSalesTotals();" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
               </div>
@@ -2478,18 +2258,31 @@
         date: log.date,
         lorryNo: log.lorryNo,
         cycleName,
-        emptyBakulKg: log.emptyBakulKg || 0,
+        emptyBakulKg: Number(log.emptyBakulKg) || 0,
         bakuls,
-        totalNetKg: log.totalNetKg
+        totalNetKg: Number(log.totalNetKg) || 0
       });
     }
 
+    function captureSalesFormDraft() {
+      const dateEl = document.getElementById('sales-date');
+      const lorryEl = document.getElementById('sales-lorry');
+      const cycleEl = document.getElementById('sales-cycle');
+      const emptyEl = document.getElementById('sales-empty-bakul');
+      if (dateEl) salesFormDraft.date = dateEl.value;
+      if (lorryEl) salesFormDraft.lorryNo = lorryEl.value;
+      if (cycleEl) salesFormDraft.cycleId = cycleEl.value;
+      if (emptyEl) salesFormDraft.emptyBakul = emptyEl.value;
+    }
+
     function addSalesBakulRow() {
+      captureSalesFormDraft();
       salesBakulWeights.push('');
       renderActiveView();
     }
 
     function removeSalesBakulRow(idx) {
+      captureSalesFormDraft();
       salesBakulWeights.splice(idx, 1);
       renderActiveView();
     }
@@ -2640,6 +2433,7 @@
       });
 
       salesBakulWeights = [''];
+      salesFormDraft = { date: todayDateISO(), lorryNo: '', cycleId: cycleId, emptyBakul: '' };
       showToast(`Sales record saved (${totalNetKg.toFixed(2)} kg • Lorry ${lorryNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
@@ -2669,7 +2463,7 @@ ${bakulLines}
     }
 
     // =========================================================================
-    // 13. USER TAB 5: POND SUMMARY & EXECUTIVE REPORT (SORT/FILTER + HARVEST MODAL)
+    // 13. USER TAB 5: POND SUMMARY, EXECUTIVE REPORT & SALES SUMMARY
     // =========================================================================
     function setSummarySubView(viewName) {
       summarySubView = viewName;
@@ -2680,18 +2474,24 @@ ${bakulLines}
       container.innerHTML = `
         <div class="space-y-4">
           <!-- Sub-View Toggle Pills -->
-          <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs grid grid-cols-2 gap-1.5">
+          <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs grid grid-cols-3 gap-1.5">
             <button onclick="setSummarySubView('pond')"
-              class="py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+              class="py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
                 summarySubView === 'pond' ? 'bg-emerald-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
               }">
               <i class="fa-solid fa-water"></i> Pond Summary
             </button>
             <button onclick="setSummarySubView('executive')"
-              class="py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+              class="py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
                 summarySubView === 'executive' ? 'bg-emerald-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
               }">
               <i class="fa-solid fa-chart-pie"></i> Executive Report
+            </button>
+            <button onclick="setSummarySubView('sales')"
+              class="py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                summarySubView === 'sales' ? 'bg-emerald-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
+              }">
+              <i class="fa-solid fa-truck-fast"></i> Sales Summary
             </button>
           </div>
 
@@ -2702,8 +2502,10 @@ ${bakulLines}
       const body = document.getElementById('summary-subview-body');
       if (summarySubView === 'pond') {
         renderPondSummarySubView(body);
-      } else {
+      } else if (summarySubView === 'executive') {
         renderExecutiveReportSubView(body);
+      } else {
+        renderSalesSummarySubView(body);
       }
     }
 
@@ -3097,6 +2899,146 @@ ${lines ? `\n📋 *Harvest Logs:*\n${lines}` : ''}`;
 `📊 *UDANG GALAH EXECUTIVE REPORT*
 📅 Date: ${todayDateISO()}
 ${bodyLines || 'No pond records.'}`;
+      shareTextToWhatsApp(msg);
+    }
+
+    function getFilteredSortedSalesLogs() {
+      return appState.logs
+        .filter(l => l.type === 'sales')
+        .filter(l => activeCycleFilter === 'ALL' || !l.cycleId || l.cycleId === activeCycleFilter)
+        .filter(l => !salesSumFromDate || (l.date && l.date >= salesSumFromDate))
+        .filter(l => !salesSumToDate || (l.date && l.date <= salesSumToDate))
+        .sort((a, b) => {
+          const cmpDate = (a.date || '').localeCompare(b.date || '');
+          if (cmpDate !== 0) return salesSumSortOrder === 'asc' ? cmpDate : -cmpDate;
+          const cmpCreated = (a.createdAt || '').localeCompare(b.createdAt || '');
+          return salesSumSortOrder === 'asc' ? cmpCreated : -cmpCreated;
+        });
+    }
+
+    function renderSalesSummarySubView(container) {
+      const filteredSales = getFilteredSortedSalesLogs();
+      const totalDispatchCount = filteredSales.length;
+      const totalBakuls = filteredSales.reduce((s, l) => s + (Array.isArray(l.bakuls) ? l.bakuls.length : 0), 0);
+      const totalNetKg = filteredSales.reduce((s, l) => s + (Number(l.totalNetKg) || 0), 0);
+
+      container.innerHTML = `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Sales Summary</h2>
+              <p class="text-[11px] text-slate-500">Filtered & Sorted by Date to Date • Share to WhatsApp</p>
+            </div>
+            <button onclick="shareSalesSummaryWhatsApp()"
+              class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs flex items-center gap-1.5 shrink-0">
+              <i class="fa-brands fa-whatsapp text-sm"></i> Share
+            </button>
+          </div>
+
+          <!-- Date-to-Date Filter & Sort Bar -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-600 mb-1">From Date</label>
+              <input type="date" value="${salesSumFromDate}" onchange="salesSumFromDate=this.value; renderActiveView();"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-600 mb-1">To Date</label>
+              <input type="date" value="${salesSumToDate}" onchange="salesSumToDate=this.value; renderActiveView();"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-extrabold uppercase text-slate-600 mb-1">Sort By Date</label>
+              <select onchange="salesSumSortOrder=this.value; renderActiveView();"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-extrabold">
+                <option value="desc" ${salesSumSortOrder === 'desc' ? 'selected' : ''}>Latest Date First (Newest)</option>
+                <option value="asc" ${salesSumSortOrder === 'asc' ? 'selected' : ''}>Oldest Date First (Ascending)</option>
+              </select>
+            </div>
+          </div>
+
+          ${(salesSumFromDate || salesSumToDate) ? `
+            <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs">
+              <span class="font-bold text-indigo-900">
+                Range: ${salesSumFromDate || 'Start'} → ${salesSumToDate || 'Latest'}
+              </span>
+              <button onclick="salesSumFromDate=''; salesSumToDate=''; renderActiveView();"
+                class="text-[11px] font-extrabold text-indigo-700 hover:underline">
+                Reset Dates
+              </button>
+            </div>
+          ` : ''}
+
+          <!-- 3 Aggregate Sales KPI Cards -->
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+              <div class="text-[10px] font-bold uppercase text-slate-500">Total Trips</div>
+              <div class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">${totalDispatchCount}</div>
+            </div>
+            <div class="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200">
+              <div class="text-[10px] font-bold uppercase text-indigo-800">Total Bakuls</div>
+              <div class="text-sm sm:text-base font-extrabold text-indigo-900 mt-0.5">${totalBakuls.toLocaleString()}</div>
+            </div>
+            <div class="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200">
+              <div class="text-[10px] font-bold uppercase text-emerald-800">Total Net Weight</div>
+              <div class="text-sm sm:text-base font-extrabold text-emerald-900 mt-0.5">${totalNetKg.toFixed(2)} kg</div>
+            </div>
+          </div>
+
+          <!-- Sales Summary Table -->
+          <div class="overflow-x-auto rounded-2xl border border-slate-200">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-900 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                  <th class="py-2.5 px-3">Date</th>
+                  <th class="py-2.5 px-3">Lorry No.</th>
+                  <th class="py-2.5 px-3">Cycle</th>
+                  <th class="py-2.5 px-3 text-right">Bakuls</th>
+                  <th class="py-2.5 px-3 text-right">Net Wt (kg)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200 text-xs">
+                ${filteredSales.length === 0 ? `
+                  <tr>
+                    <td colspan="5" class="py-6 px-4 text-center text-slate-500 font-semibold">No sales records match the selected date range.</td>
+                  </tr>
+                ` : filteredSales.map(l => {
+                  const cycle = getCycleById(l.cycleId);
+                  const bakulCnt = Array.isArray(l.bakuls) ? l.bakuls.length : 0;
+                  return `
+                    <tr class="hover:bg-indigo-50/60 transition">
+                      <td class="py-3 px-3 font-bold text-slate-800">${l.date}</td>
+                      <td class="py-3 px-3 font-extrabold text-indigo-800">${l.lorryNo}</td>
+                      <td class="py-3 px-3 text-slate-600 font-semibold">${cycle.name}</td>
+                      <td class="py-3 px-3 text-right font-bold text-slate-800">${bakulCnt}</td>
+                      <td class="py-3 px-3 text-right font-extrabold text-emerald-800">${Number(l.totalNetKg).toFixed(2)} kg</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function shareSalesSummaryWhatsApp() {
+      const rows = getFilteredSortedSalesLogs();
+      const totalKg = rows.reduce((s, l) => s + (Number(l.totalNetKg) || 0), 0);
+      const rangeLabel = (salesSumFromDate || salesSumToDate)
+        ? `${salesSumFromDate || 'Start'} to ${salesSumToDate || 'Latest'}`
+        : 'All Dates';
+
+      const lines = rows.map(l =>
+        `• ${l.date} | Lorry *${l.lorryNo}* (${getCycleById(l.cycleId).name}): *${Number(l.totalNetKg).toFixed(2)} kg* (${Array.isArray(l.bakuls) ? l.bakuls.length : 0} bakuls)`
+      ).join('\n');
+
+      const msg =
+`🚚 *UDANG GALAH SALES SUMMARY*
+📅 Period: ${rangeLabel}
+📦 Total Dispatches: ${rows.length} | *Total Net: ${totalKg.toFixed(2)} kg*
+
+${lines || 'No sales records in this range.'}`;
       shareTextToWhatsApp(msg);
     }
 
