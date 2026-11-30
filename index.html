@@ -544,7 +544,8 @@
 
     // Dynamic multi-bakul arrays & preserved form draft values
     let harvestBakulWeights = [''];
-    let harvestFormDraft = { date: '', pondId: '', emptyBakul: '', sampledPcs: '' };
+    let harvestBakulAvgWeights = [''];
+    let harvestFormDraft = { date: '', pondId: '', emptyBakul: '', notes: '' };
     let salesBakulWeights = [''];
     let salesFormDraft = { date: '', lorryNo: '', cycleId: '', emptyBakul: '' };
 
@@ -1442,7 +1443,8 @@
                 summaryText = `Fed: ${Number(log.totalFedKg).toFixed(3)} kg (AM ${Number(log.morningKg || 0).toFixed(3)} / Noon ${Number(log.noonKg || 0).toFixed(3)} / PM ${Number(log.eveningKg || 0).toFixed(3)}) • ${log.status || 'Complete'}`;
               } else if (log.type === 'harvest') {
                 const avgPart = log.avgWeightG ? ` • Avg ${Number(log.avgWeightG).toFixed(2)}g` : '';
-                summaryText = `Net: ${Number(log.totalNetKg).toFixed(2)} kg (${Number(log.estimatedQty).toLocaleString()} pcs${avgPart})`;
+                const notesPart = log.notes ? ` • Note: ${log.notes}` : '';
+                summaryText = `Net: ${Number(log.totalNetKg).toFixed(2)} kg (${Number(log.estimatedQty).toLocaleString()} pcs${avgPart})${notesPart}`;
               }
 
               return `
@@ -1466,23 +1468,25 @@
     }
 
     // =========================================================================
-    // 9. USER TAB 1: WEIGHT SAMPLING (3 DECIMAL SUPPORT + TODAY'S LOGS)
+    // 9. USER TAB 1: WEIGHT SAMPLING (NET WEIGHT & AUTO AVG PRAWN WEIGHT)
     // =========================================================================
+    let samplingFormDraft = { date: '', pondId: '', emptyBakul: '', grossWeight: '', qty: '' };
+
     function renderUserSamplingView(container) {
       const visiblePonds = getVisiblePonds();
       if (visiblePonds.length === 0) {
-        container.innerHTML = renderEmptyPondsNotice('No ponds available for sampling. Switch to Admin to add Cycles and Ponds.');
+        container.innerHTML = renderEmptyPondsNotice('No ponds available for sampling. Switch to Admin to create ponds.');
         return;
       }
 
-      const selectedPondId = (window._selectedSamplingPondId && visiblePonds.some(p => p.id === window._selectedSamplingPondId))
-        ? window._selectedSamplingPondId
+      const selectedPondId = (samplingFormDraft.pondId && visiblePonds.some(p => p.id === samplingFormDraft.pondId))
+        ? samplingFormDraft.pondId
         : visiblePonds[0].id;
-      window._selectedSamplingPondId = selectedPondId;
-
+      samplingFormDraft.pondId = selectedPondId;
       const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
       const metrics = getPondLiveMetrics(selectedPond);
       const effectiveAge = getEffectivePondAgeDays(selectedPond);
+      const dateVal = samplingFormDraft.date || todayDateISO();
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1494,7 +1498,7 @@
                 </div>
                 <div>
                   <h2 class="text-base font-extrabold text-slate-900">Weight Sampling</h2>
-                  <p class="text-[11px] text-slate-500">Jotform Daily Entry • Auto Average Prawn Weight</p>
+                  <p class="text-[11px] text-slate-500">Auto Net Weight & Average Prawn Weight (g)</p>
                 </div>
               </div>
               <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">STEP 1</span>
@@ -1504,30 +1508,30 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Date (Auto)</label>
-                  <input type="date" id="samp-date" value="${todayDateISO()}" required
+                  <input type="date" id="samp-date" value="${dateVal}" onchange="captureSamplingFormDraft()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-bold" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
-                  <select id="samp-pond" onchange="window._selectedSamplingPondId=this.value; renderActiveView();"
+                  <select id="samp-pond" onchange="onSamplingPondChange()"
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${visiblePonds.map(p => {
                       const c = getCycleById(p.cycleId);
-                      return `<option value="${p.id}" ${p.id === selectedPond.id ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
+                      return `<option value="${p.id}" ${p.id === selectedPondId ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
                     }).join('')}
                   </select>
                 </div>
               </div>
 
               <!-- Live Pond Info Banner -->
-              <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
+              <div class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Numbers of Udang</div>
+                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Pond Balance</div>
                   <div class="text-xs sm:text-sm font-extrabold text-slate-900 mt-0.5">${metrics.balanceQty.toLocaleString()} pcs</div>
                 </div>
                 <div>
-                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Prawn Age (+1/Day)</div>
-                  <div class="text-xs sm:text-sm font-extrabold text-emerald-800 mt-0.5">Day ${effectiveAge}</div>
+                  <div class="text-[9px] font-extrabold uppercase text-emerald-800">Prawn Age</div>
+                  <div class="text-xs sm:text-sm font-extrabold text-emerald-700 mt-0.5">Day ${effectiveAge}</div>
                 </div>
                 <div>
                   <div class="text-[9px] font-extrabold uppercase text-emerald-800">Current Avg Wt</div>
@@ -1538,33 +1542,33 @@
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Empty Bakul Weight (kg)</label>
-                  <input type="number" step="0.001" min="0" id="samp-empty-bakul" placeholder="0.000"
-                    oninput="recalcSamplingPreview()" required
+                  <input type="number" step="0.001" min="0" id="samp-empty" value="${samplingFormDraft.emptyBakul}" placeholder="0.000"
+                    oninput="captureSamplingFormDraft(); recalcSamplingPreview();" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Gross Weight (kg)</label>
-                  <input type="number" step="0.001" min="0" id="samp-gross-wt" placeholder="0.000"
-                    oninput="recalcSamplingPreview()" required
+                  <input type="number" step="0.001" min="0" id="samp-gross" value="${samplingFormDraft.grossWeight}" placeholder="0.000"
+                    oninput="captureSamplingFormDraft(); recalcSamplingPreview();" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
-                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Number of Udang (pcs)</label>
-                  <input type="number" step="1" min="1" id="samp-qty" placeholder="e.g. 100"
-                    oninput="recalcSamplingPreview()" required
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Numbers of Udang (pcs)</label>
+                  <input type="number" step="1" min="1" id="samp-qty" value="${samplingFormDraft.qty}" placeholder="e.g. 50"
+                    oninput="captureSamplingFormDraft(); recalcSamplingPreview();" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
               </div>
 
-              <!-- Auto Calculated Net Weight & Avg Weight -->
+              <!-- Live Calculation Result -->
               <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3">
                 <div>
                   <div class="text-[10px] font-bold uppercase text-slate-400">Net Sample Weight</div>
-                  <div id="samp-net-preview" class="text-xl font-extrabold text-emerald-300 mt-0.5">0.000 kg</div>
+                  <div id="samp-preview-net" class="text-lg font-extrabold text-emerald-300 mt-0.5">0.000 kg</div>
                 </div>
                 <div class="text-right">
-                  <div class="text-[10px] font-bold uppercase text-slate-400">Auto Average Weight</div>
-                  <div id="samp-avg-preview" class="text-xl font-extrabold text-amber-300 mt-0.5">0.00 g</div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">New Average Weight</div>
+                  <div id="samp-preview-avg" class="text-xl font-extrabold text-amber-300 mt-0.5">0.00 g</div>
                 </div>
               </div>
 
@@ -1577,18 +1581,37 @@
           ${renderTodayTabLogsSection('sampling', "Today's Sampling Logs", 'emerald')}
         </div>
       `;
+      recalcSamplingPreview();
+    }
+
+    function captureSamplingFormDraft() {
+      const dateEl = document.getElementById('samp-date');
+      const pondEl = document.getElementById('samp-pond');
+      const emptyEl = document.getElementById('samp-empty');
+      const grossEl = document.getElementById('samp-gross');
+      const qtyEl = document.getElementById('samp-qty');
+      if (dateEl) samplingFormDraft.date = dateEl.value;
+      if (pondEl) samplingFormDraft.pondId = pondEl.value;
+      if (emptyEl) samplingFormDraft.emptyBakul = emptyEl.value;
+      if (grossEl) samplingFormDraft.grossWeight = grossEl.value;
+      if (qtyEl) samplingFormDraft.qty = qtyEl.value;
+    }
+
+    function onSamplingPondChange() {
+      captureSamplingFormDraft();
+      renderActiveView();
     }
 
     function recalcSamplingPreview() {
-      const emptyKg = parseFloat(document.getElementById('samp-empty-bakul')?.value) || 0;
-      const grossKg = parseFloat(document.getElementById('samp-gross-wt')?.value) || 0;
+      const emptyKg = parseFloat(document.getElementById('samp-empty')?.value) || 0;
+      const grossKg = parseFloat(document.getElementById('samp-gross')?.value) || 0;
       const qty = parseInt(document.getElementById('samp-qty')?.value, 10) || 0;
 
       const netKg = Math.max(0, grossKg - emptyKg);
-      const avgG = qty > 0 ? (netKg * 1000) / qty : 0;
+      const avgG = (netKg > 0 && qty > 0) ? ((netKg * 1000) / qty) : 0;
 
-      const netEl = document.getElementById('samp-net-preview');
-      const avgEl = document.getElementById('samp-avg-preview');
+      const netEl = document.getElementById('samp-preview-net');
+      const avgEl = document.getElementById('samp-preview-avg');
       if (netEl) netEl.textContent = `${netKg.toFixed(3)} kg`;
       if (avgEl) avgEl.textContent = `${avgG.toFixed(2)} g`;
     }
@@ -1600,12 +1623,16 @@
       const pond = getPondById(pondId);
       if (!pond) return;
 
-      const emptyBakulKg = Number((parseFloat(document.getElementById('samp-empty-bakul').value) || 0).toFixed(3));
-      const grossWeightKg = Number((parseFloat(document.getElementById('samp-gross-wt').value) || 0).toFixed(3));
+      const emptyBakulKg = Number((parseFloat(document.getElementById('samp-empty').value) || 0).toFixed(3));
+      const grossWeightKg = Number((parseFloat(document.getElementById('samp-gross').value) || 0).toFixed(3));
       const sampledQty = parseInt(document.getElementById('samp-qty').value, 10) || 0;
 
-      if (grossWeightKg <= emptyBakulKg || sampledQty <= 0) {
-        showToast('Gross weight must exceed empty bakul weight and Udang qty must be > 0.', 'error');
+      if (grossWeightKg <= emptyBakulKg) {
+        showToast('Gross weight must be greater than Empty Bakul weight.', 'error');
+        return;
+      }
+      if (sampledQty <= 0) {
+        showToast('Please enter a valid number of udang sampled.', 'error');
         return;
       }
 
@@ -1630,30 +1657,31 @@
         createdAt: new Date().toISOString()
       });
 
-      showToast(`Sampling saved: Avg ${avgWeightG.toFixed(2)} g (${pond.pondNo})`, 'success');
+      samplingFormDraft = { date: todayDateISO(), pondId: pond.id, emptyBakul: '', grossWeight: '', qty: '' };
+      showToast(`Sampling saved: Avg Wt ${avgWeightG.toFixed(2)} g (${pond.pondNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
     }
 
     // =========================================================================
-    // 10. USER TAB 2: DAILY FEEDING (3X SESSIONS + FORMULA + TODAY'S LOGS)
+    // 10. USER TAB 2: DAILY FEEDING (AUTO REQUIREMENT & 3-SESSION TRACKING)
     // =========================================================================
+    let feedingFormDraft = { date: '', pondId: '', am: '', noon: '', pm: '', status: 'Complete' };
+
     function renderUserFeedingView(container) {
       const visiblePonds = getVisiblePonds();
       if (visiblePonds.length === 0) {
-        container.innerHTML = renderEmptyPondsNotice('No ponds available for feeding. Switch to Admin to add Cycles and Ponds.');
+        container.innerHTML = renderEmptyPondsNotice('No ponds available for feeding. Switch to Admin to create ponds.');
         return;
       }
 
-      const selectedPondId = (window._selectedFeedingPondId && visiblePonds.some(p => p.id === window._selectedFeedingPondId))
-        ? window._selectedFeedingPondId
+      const selectedPondId = (feedingFormDraft.pondId && visiblePonds.some(p => p.id === feedingFormDraft.pondId))
+        ? feedingFormDraft.pondId
         : visiblePonds[0].id;
-      window._selectedFeedingPondId = selectedPondId;
-
+      feedingFormDraft.pondId = selectedPondId;
       const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
-      const metrics = getPondLiveMetrics(selectedPond);
       const feedCalc = calculatePondDailyFeed(selectedPond);
-      const splitEachKg = (feedCalc.requiredKg / 3).toFixed(3);
+      const dateVal = feedingFormDraft.date || todayDateISO();
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1665,7 +1693,7 @@
                 </div>
                 <div>
                   <h2 class="text-base font-extrabold text-slate-900">Daily Feeding Entry</h2>
-                  <p class="text-[11px] text-slate-500">3x Daily Schedule • Auto Feed Type & Required kg</p>
+                  <p class="text-[11px] text-slate-500">Auto-calculated from Pond Balance & Growth Stage</p>
                 </div>
               </div>
               <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold">FEED ${feedCalc.feedCode}</span>
@@ -1675,79 +1703,68 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Date (Auto)</label>
-                  <input type="date" id="feed-date" value="${todayDateISO()}" required
+                  <input type="date" id="feed-date" value="${dateVal}" onchange="captureFeedingFormDraft()" required
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-xs font-bold" />
                 </div>
                 <div>
-                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond Number</label>
-                  <select id="feed-pond" onchange="window._selectedFeedingPondId=this.value; renderActiveView();"
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Select Pond</label>
+                  <select id="feed-pond" onchange="onFeedingPondChange()"
                     class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
                     ${visiblePonds.map(p => {
                       const c = getCycleById(p.cycleId);
-                      return `<option value="${p.id}" ${p.id === selectedPond.id ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
+                      return `<option value="${p.id}" ${p.id === selectedPondId ? 'selected' : ''}>${p.pondNo} • ${c.name} (${p.stage})</option>`;
                     }).join('')}
                   </select>
                 </div>
               </div>
 
-              <!-- Auto Feeding Formula Card -->
-              <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-1.5">
-                <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-extrabold text-amber-950">
-                    Feed Type: <span class="px-2 py-0.5 rounded-md bg-amber-400/40 text-amber-950">${feedCalc.feedCode}</span>
-                  </span>
-                  <span class="text-xs font-extrabold text-amber-900">Required: ${feedCalc.requiredKg.toFixed(3)} kg/day</span>
+              <!-- Recommended Daily Feed Card -->
+              <div class="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-amber-800">Required Daily Feed (${feedCalc.feedCode})</div>
+                  <div class="text-lg font-extrabold text-slate-900 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
+                  <div class="text-[10px] text-amber-900/80 font-semibold mt-0.5">${feedCalc.formulaExplanation}</div>
                 </div>
-                <div class="text-[11px] text-amber-900/80 font-semibold">
-                  ${feedCalc.formulaExplanation} • Balance: ${metrics.balanceQty.toLocaleString()} pcs
-                </div>
-                <div class="pt-1 flex items-center justify-between">
-                  <span class="text-[10px] font-bold text-slate-600">Suggested 3x Split: ~${splitEachKg} kg / session</span>
-                  <button type="button" onclick="autoFillSuggestedFeed('${splitEachKg}')"
-                    class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">
-                    Auto-Fill 3x Split
-                  </button>
-                </div>
+                <button type="button" onclick="autoSplitFeedingSessions(${feedCalc.requiredKg})"
+                  class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] shadow-2xs shrink-0">
+                  Auto Split (3×)
+                </button>
               </div>
 
-              <!-- 3 Daily Sessions -->
+              <!-- 3 Feeding Sessions -->
               <div class="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">1. Morning (7–8 AM)</label>
-                  <input type="number" step="0.001" min="0" id="feed-am" placeholder="0.000"
-                    oninput="recalcFeedingTotal()"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">7–8 AM (kg)</label>
+                  <input type="number" step="0.001" min="0" id="feed-am" value="${feedingFormDraft.am}" placeholder="0.000"
+                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">2. Noon (12–1 PM)</label>
-                  <input type="number" step="0.001" min="0" id="feed-noon" placeholder="0.000"
-                    oninput="recalcFeedingTotal()"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">12–1 PM (kg)</label>
+                  <input type="number" step="0.001" min="0" id="feed-noon" value="${feedingFormDraft.noon}" placeholder="0.000"
+                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
                 <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">3. Evening (6–7 PM)</label>
-                  <input type="number" step="0.001" min="0" id="feed-pm" placeholder="0.000"
-                    oninput="recalcFeedingTotal()"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold" />
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">6–7 PM (kg)</label>
+                  <input type="number" step="0.001" min="0" id="feed-pm" value="${feedingFormDraft.pm}" placeholder="0.000"
+                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
                 </div>
               </div>
 
-              <div>
-                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feeding Status</label>
-                <select id="feed-status" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
-                  <option value="Complete">Complete</option>
-                  <option value="Partial / In Progress">Partial / In Progress</option>
-                </select>
-              </div>
-
-              <div class="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-slate-400">Daily Formula Target</div>
-                  <div class="text-sm font-extrabold text-amber-300 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feeding Status</label>
+                  <select id="feed-status" onchange="captureFeedingFormDraft()"
+                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
+                    <option value="Complete" ${feedingFormDraft.status === 'Complete' ? 'selected' : ''}>Complete</option>
+                    <option value="Partial / In Progress" ${feedingFormDraft.status !== 'Complete' ? 'selected' : ''}>Partial / In Progress</option>
+                  </select>
                 </div>
-                <div class="text-right">
-                  <div class="text-[10px] font-bold uppercase text-slate-400">Total Fed Today</div>
-                  <div id="feed-total-preview" class="text-xl font-extrabold text-emerald-300 mt-0.5">0.000 kg</div>
+                <div class="p-3.5 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+                  <span class="text-[10px] font-bold uppercase text-slate-400">Total Fed Today</span>
+                  <span id="feed-total-preview" class="text-lg font-extrabold text-amber-300">0.000 kg</span>
                 </div>
               </div>
 
@@ -1760,16 +1777,37 @@
           ${renderTodayTabLogsSection('feeding', "Today's Feeding Logs", 'amber')}
         </div>
       `;
+      recalcFeedingTotal();
     }
 
-    function autoFillSuggestedFeed(splitVal) {
+    function captureFeedingFormDraft() {
+      const dateEl = document.getElementById('feed-date');
+      const pondEl = document.getElementById('feed-pond');
       const amEl = document.getElementById('feed-am');
       const noonEl = document.getElementById('feed-noon');
       const pmEl = document.getElementById('feed-pm');
-      if (amEl) amEl.value = splitVal;
-      if (noonEl) noonEl.value = splitVal;
-      if (pmEl) pmEl.value = splitVal;
-      recalcFeedingTotal();
+      const statusEl = document.getElementById('feed-status');
+      if (dateEl) feedingFormDraft.date = dateEl.value;
+      if (pondEl) feedingFormDraft.pondId = pondEl.value;
+      if (amEl) feedingFormDraft.am = amEl.value;
+      if (noonEl) feedingFormDraft.noon = noonEl.value;
+      if (pmEl) feedingFormDraft.pm = pmEl.value;
+      if (statusEl) feedingFormDraft.status = statusEl.value;
+    }
+
+    function onFeedingPondChange() {
+      captureFeedingFormDraft();
+      renderActiveView();
+    }
+
+    function autoSplitFeedingSessions(requiredKg) {
+      const third = Number((requiredKg / 3).toFixed(3));
+      const rem = Number((requiredKg - third * 2).toFixed(3));
+      feedingFormDraft.am = third.toFixed(3);
+      feedingFormDraft.noon = third.toFixed(3);
+      feedingFormDraft.pm = Math.max(0, rem).toFixed(3);
+      feedingFormDraft.status = 'Complete';
+      renderActiveView();
     }
 
     function recalcFeedingTotal() {
@@ -1795,7 +1833,7 @@
       const status = document.getElementById('feed-status').value;
 
       if (totalFedKg <= 0) {
-        showToast('Enter feed weight for at least one feeding session.', 'error');
+        showToast('Enter feed weight in at least one feeding session.', 'error');
         return;
       }
 
@@ -1819,13 +1857,14 @@
         createdAt: new Date().toISOString()
       });
 
+      feedingFormDraft = { date: todayDateISO(), pondId: pond.id, am: '', noon: '', pm: '', status: 'Complete' };
       showToast(`Feeding logged: ${totalFedKg.toFixed(3)} kg (${pond.pondNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
     }
 
     // =========================================================================
-    // 11. USER TAB 3: HARVEST (MULTI-BAKUL + 20 PCS/KG + NURSERY AVG WT)
+    // 11. USER TAB 3: HARVEST (MULTI-BAKUL + 20 PCS/KG + NURSERY PER-BAKUL AVG WT)
     // =========================================================================
     function renderUserHarvestView(container) {
       const visiblePonds = getVisiblePonds();
@@ -1835,6 +1874,9 @@
       }
       if (!Array.isArray(harvestBakulWeights) || harvestBakulWeights.length === 0) {
         harvestBakulWeights = [''];
+      }
+      if (!Array.isArray(harvestBakulAvgWeights) || harvestBakulAvgWeights.length !== harvestBakulWeights.length) {
+        harvestBakulAvgWeights = harvestBakulWeights.map((_, i) => harvestBakulAvgWeights[i] || '');
       }
 
       const selectedPondId = (harvestFormDraft.pondId && visiblePonds.some(p => p.id === harvestFormDraft.pondId))
@@ -1855,10 +1897,10 @@
                 </div>
                 <div>
                   <h2 class="text-base font-extrabold text-slate-900">Pond Harvest</h2>
-                  <p class="text-[11px] text-slate-500">Multi-Bakul Weighing • Auto Qty (1 kg = 20 pcs)</p>
+                  <p class="text-[11px] text-slate-500">${isNurseryPond ? 'Nursery Mode • Per-Bakul Avg Weight & Auto Pcs' : 'Multi-Bakul Weighing • Auto Qty (1 kg = 20 pcs)'}</p>
                 </div>
               </div>
-              <span class="px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 text-[10px] font-extrabold">20 PCS / KG</span>
+              <span class="px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 text-[10px] font-extrabold">${isNurseryPond ? 'NURSERY AVG WT' : '20 PCS / KG'}</span>
             </div>
 
             <form onsubmit="submitHarvestForm(event)" class="space-y-3.5">
@@ -1898,51 +1940,33 @@
                 </div>
 
                 <div id="harvest-bakul-list" class="space-y-2">
-                  ${harvestBakulWeights.map((val, idx) => `
-                    <div class="space-y-1">
-                      <div class="flex items-center gap-2">
-                        <span class="w-16 text-[11px] font-extrabold text-slate-500">Bakul #${idx + 1}</span>
-                        <input type="number" step="0.01" min="0" value="${val}" placeholder="Gross kg"
-                          oninput="updateHarvestBakulValue(${idx}, this.value)"
-                          class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
-                        ${harvestBakulWeights.length > 1 ? `
-                          <button type="button" onclick="removeHarvestBakulRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                            <i class="fa-solid fa-trash-can text-xs"></i>
-                          </button>
-                        ` : ''}
-                      </div>
+                  ${harvestBakulWeights.map((val, idx) => {
+                    const avgVal = harvestBakulAvgWeights[idx] || '';
+                    return `
+                    <div class="flex items-center gap-1.5 sm:gap-2">
+                      <span class="w-14 sm:w-16 shrink-0 text-[11px] font-extrabold text-slate-600">Bakul #${idx + 1}</span>
+                      <input type="number" step="0.01" min="0" value="${val}" placeholder="Gross kg"
+                        oninput="updateHarvestBakulValue(${idx}, this.value)"
+                        class="min-w-0 flex-1 px-2.5 sm:px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
                       ${isNurseryPond ? `
-                        <div id="harv-bakul-est-${idx}" class="pl-18 ml-16 text-[11px] font-bold text-amber-800 hidden"></div>
+                        <input type="number" step="0.01" min="0.01" value="${avgVal}" placeholder="Avg Wt (g)"
+                          oninput="updateHarvestBakulAvgWeight(${idx}, this.value)"
+                          class="w-24 sm:w-28 shrink-0 px-2.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-xs font-extrabold" />
+                        <div id="harv-bakul-pcs-${idx}"
+                          class="w-20 sm:w-24 shrink-0 px-2 py-2 rounded-xl bg-amber-100/70 border border-amber-200 text-[11px] font-extrabold text-amber-950 text-center truncate"
+                          title="Net kg ÷ Avg Weight = Total Pcs">
+                          0 pcs
+                        </div>
+                      ` : ''}
+                      ${harvestBakulWeights.length > 1 ? `
+                        <button type="button" onclick="removeHarvestBakulRow(${idx})" class="w-8 h-8 shrink-0 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                          <i class="fa-solid fa-trash-can text-xs"></i>
+                        </button>
                       ` : ''}
                     </div>
-                  `).join('')}
+                  `;}).join('')}
                 </div>
               </div>
-
-              ${isNurseryPond ? `
-                <!-- Nursery Pond Condition: Calculate Average Weight = (Gross Weight - Empty Bakul) / pcs -->
-                <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-extrabold text-amber-950">
-                      <i class="fa-solid fa-scale-balanced mr-1 text-amber-700"></i>Nursery Pond Avg Weight Check
-                    </span>
-                    <span class="px-2 py-0.5 rounded-full bg-amber-400/30 text-amber-900 text-[10px] font-extrabold">NURSERY CONDITION</span>
-                  </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                    <div>
-                      <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Number of Udang (pcs)</label>
-                      <input type="number" step="1" min="1" id="harv-nursery-pcs" value="${harvestFormDraft.sampledPcs}" placeholder="e.g. 500"
-                        oninput="captureHarvestFormDraft(); recalcHarvestTotals();"
-                        class="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs font-extrabold" />
-                    </div>
-                    <div class="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between">
-                      <span class="text-[10px] font-bold uppercase text-slate-500">Avg Weight</span>
-                      <span id="harv-nursery-avg-wt" class="text-sm font-extrabold text-amber-800">0.00 g</span>
-                    </div>
-                  </div>
-                  <p class="text-[10px] text-amber-900/80">Formula: (Gross Weight − Empty Bakul) ÷ pcs = Average Weight (g)</p>
-                </div>
-              ` : ''}
 
               <!-- Auto Display Total Net Weight & Qty -->
               <div class="p-4 rounded-2xl bg-slate-900 text-white grid grid-cols-2 gap-3">
@@ -1951,9 +1975,17 @@
                   <div id="harv-total-net-kg" class="text-xl font-extrabold text-cyan-300 mt-0.5">0.00 kg</div>
                 </div>
                 <div class="text-right">
-                  <div class="text-[10px] font-bold uppercase text-slate-400">Est. Udang Qty (×20/kg)</div>
+                  <div class="text-[10px] font-bold uppercase text-slate-400">${isNurseryPond ? 'Total Est. Udang Qty' : 'Est. Udang Qty (×20/kg)'}</div>
                   <div id="harv-total-qty" class="text-xl font-extrabold text-amber-300 mt-0.5">0 pcs</div>
                 </div>
+              </div>
+
+              <!-- Description & Notes Input Above Submit Button -->
+              <div>
+                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Description / Notes</label>
+                <input type="text" id="harv-notes" value="${harvestFormDraft.notes || ''}" placeholder="Add harvest description, transfer pond, or remarks..."
+                  oninput="captureHarvestFormDraft()"
+                  class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-semibold placeholder:text-slate-400" />
               </div>
 
               <button type="submit" class="w-full py-3.5 rounded-2xl bg-cyan-700 hover:bg-cyan-800 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
@@ -1972,11 +2004,11 @@
       const dateEl = document.getElementById('harv-date');
       const pondEl = document.getElementById('harv-pond');
       const emptyEl = document.getElementById('harv-empty-bakul');
-      const pcsEl = document.getElementById('harv-nursery-pcs');
+      const notesEl = document.getElementById('harv-notes');
       if (dateEl) harvestFormDraft.date = dateEl.value;
       if (pondEl) harvestFormDraft.pondId = pondEl.value;
       if (emptyEl) harvestFormDraft.emptyBakul = emptyEl.value;
-      if (pcsEl) harvestFormDraft.sampledPcs = pcsEl.value;
+      if (notesEl) harvestFormDraft.notes = notesEl.value;
     }
 
     function onHarvestPondChange() {
@@ -1987,12 +2019,14 @@
     function addHarvestBakulRow() {
       captureHarvestFormDraft();
       harvestBakulWeights.push('');
+      harvestBakulAvgWeights.push('');
       renderActiveView();
     }
 
     function removeHarvestBakulRow(idx) {
       captureHarvestFormDraft();
       harvestBakulWeights.splice(idx, 1);
+      harvestBakulAvgWeights.splice(idx, 1);
       renderActiveView();
     }
 
@@ -2001,46 +2035,37 @@
       recalcHarvestTotals();
     }
 
+    function updateHarvestBakulAvgWeight(idx, val) {
+      harvestBakulAvgWeights[idx] = val;
+      recalcHarvestTotals();
+    }
+
     function recalcHarvestTotals() {
       const tare = parseFloat(document.getElementById('harv-empty-bakul')?.value) || 0;
+      const pondId = document.getElementById('harv-pond')?.value || harvestFormDraft.pondId;
+      const selectedPond = getPondById(pondId);
+      const isNurseryPond = selectedPond && selectedPond.stage === 'Nursery';
+
       let totalNet = 0;
-      const bakulNets = harvestBakulWeights.map(w => {
+      let totalNurseryPcs = 0;
+
+      harvestBakulWeights.forEach((w, idx) => {
         const g = parseFloat(w);
-        if (!isNaN(g) && g > tare) {
-          const net = g - tare;
-          totalNet += net;
-          return net;
-        }
-        return 0;
-      });
+        const net = (!isNaN(g) && g > tare) ? (g - tare) : 0;
+        totalNet += net;
 
-      const nurseryPcsEl = document.getElementById('harv-nursery-pcs');
-      const nurseryAvgEl = document.getElementById('harv-nursery-avg-wt');
-      let nurseryAvgWeightG = 0;
-
-      if (nurseryPcsEl && nurseryAvgEl) {
-        const pcs = parseInt(nurseryPcsEl.value, 10) || 0;
-        nurseryAvgWeightG = (pcs > 0 && totalNet > 0) ? ((totalNet * 1000) / pcs) : 0;
-        nurseryAvgEl.textContent = `${nurseryAvgWeightG.toFixed(2)} g`;
-      }
-
-      // Show per-bakul estimated Udang qty based on calculated Nursery average weight
-      bakulNets.forEach((net, idx) => {
-        const estEl = document.getElementById(`harv-bakul-est-${idx}`);
-        if (!estEl) return;
-        if (nurseryAvgWeightG > 0 && net > 0) {
-          const bakulEstQty = Math.round((net * 1000) / nurseryAvgWeightG);
-          estEl.textContent = `Net: ${net.toFixed(2)} kg • Est. Udang: ${bakulEstQty.toLocaleString()} pcs (@ ${nurseryAvgWeightG.toFixed(2)} g)`;
-          estEl.classList.remove('hidden');
-        } else {
-          estEl.textContent = '';
-          estEl.classList.add('hidden');
+        if (isNurseryPond) {
+          const avgG = parseFloat(harvestBakulAvgWeights[idx]) || 0;
+          const bakulPcs = (net > 0 && avgG > 0) ? Math.round((net * 1000) / avgG) : 0;
+          totalNurseryPcs += bakulPcs;
+          const pcsBadge = document.getElementById(`harv-bakul-pcs-${idx}`);
+          if (pcsBadge) {
+            pcsBadge.textContent = `${bakulPcs.toLocaleString()} pcs`;
+          }
         }
       });
 
-      const estQty = nurseryAvgWeightG > 0
-        ? Math.round((totalNet * 1000) / nurseryAvgWeightG)
-        : Math.round(totalNet * 20);
+      const estQty = isNurseryPond ? totalNurseryPcs : Math.round(totalNet * 20);
 
       const netEl = document.getElementById('harv-total-net-kg');
       const qtyEl = document.getElementById('harv-total-qty');
@@ -2056,31 +2081,45 @@
       if (!pond) return;
 
       const emptyBakulKg = parseFloat(document.getElementById('harv-empty-bakul').value) || 0;
-      const validBakuls = harvestBakulWeights
-        .map(w => parseFloat(w))
-        .filter(g => !isNaN(g) && g > emptyBakulKg);
+      const notes = (document.getElementById('harv-notes')?.value || '').trim();
+      const isNurseryPond = pond.stage === 'Nursery';
 
-      if (validBakuls.length === 0) {
+      const validEntries = [];
+      harvestBakulWeights.forEach((w, idx) => {
+        const g = parseFloat(w);
+        if (!isNaN(g) && g > emptyBakulKg) {
+          const net = g - emptyBakulKg;
+          const avgG = isNurseryPond ? (parseFloat(harvestBakulAvgWeights[idx]) || 0) : 0;
+          const pcs = isNurseryPond
+            ? (avgG > 0 ? Math.round((net * 1000) / avgG) : 0)
+            : Math.round(net * 20);
+          validEntries.push({ gross: g, net, avgG, pcs });
+        }
+      });
+
+      if (validEntries.length === 0) {
         showToast('Enter at least one bakul gross weight greater than tare weight.', 'error');
         return;
       }
 
-      const totalNetKg = Number(validBakuls.reduce((sum, g) => sum + (g - emptyBakulKg), 0).toFixed(2));
-      let estimatedQty = Math.round(totalNetKg * 20);
-      let nurserySampledPcs = null;
-      let nurseryAvgWeightG = null;
+      if (isNurseryPond && validEntries.some(e => e.avgG <= 0)) {
+        showToast('Please enter Average Weight (g) beside each Nursery bakul.', 'error');
+        return;
+      }
+
+      const validBakuls = validEntries.map(e => e.gross);
+      const totalNetKg = Number(validEntries.reduce((sum, e) => sum + e.net, 0).toFixed(2));
+      const estimatedQty = validEntries.reduce((sum, e) => sum + e.pcs, 0);
+
+      let overallAvgWeightG = null;
+      let bakulAvgWeightsG = null;
       let bakulEstimatedQtys = null;
 
-      if (pond.stage === 'Nursery') {
-        const pcsInput = parseInt(document.getElementById('harv-nursery-pcs')?.value, 10) || 0;
-        if (pcsInput > 0) {
-          nurserySampledPcs = pcsInput;
-          const rawAvgG = (totalNetKg * 1000) / pcsInput;
-          nurseryAvgWeightG = Number(rawAvgG.toFixed(2));
-          bakulEstimatedQtys = validBakuls.map(g => Math.round(((g - emptyBakulKg) * 1000) / rawAvgG));
-          estimatedQty = bakulEstimatedQtys.reduce((s, q) => s + q, 0);
-          pond.avgWeightG = nurseryAvgWeightG;
-        }
+      if (isNurseryPond && estimatedQty > 0) {
+        bakulAvgWeightsG = validEntries.map(e => Number(e.avgG.toFixed(2)));
+        bakulEstimatedQtys = validEntries.map(e => e.pcs);
+        overallAvgWeightG = Number(((totalNetKg * 1000) / estimatedQty).toFixed(2));
+        pond.avgWeightG = overallAvgWeightG;
       }
 
       const newLogId = `LOG-${Date.now()}`;
@@ -2096,13 +2135,15 @@
         bakuls: validBakuls,
         totalNetKg,
         estimatedQty,
-        ...(nurserySampledPcs ? { sampledQty: nurserySampledPcs, avgWeightG: nurseryAvgWeightG, bakulEstimatedQtys } : {}),
+        ...(notes ? { notes } : {}),
+        ...(isNurseryPond ? { avgWeightG: overallAvgWeightG, bakulAvgWeightsG, bakulEstimatedQtys } : {}),
         createdAt: new Date().toISOString()
       });
 
       harvestBakulWeights = [''];
-      harvestFormDraft = { date: todayDateISO(), pondId: pond.id, emptyBakul: '', sampledPcs: '' };
-      const avgNote = nurseryAvgWeightG ? ` • Avg Wt: ${nurseryAvgWeightG.toFixed(2)}g` : '';
+      harvestBakulAvgWeights = [''];
+      harvestFormDraft = { date: todayDateISO(), pondId: pond.id, emptyBakul: '', notes: '' };
+      const avgNote = overallAvgWeightG ? ` • Avg Wt: ${overallAvgWeightG.toFixed(2)}g` : '';
       showToast(`Harvest saved: ${totalNetKg.toFixed(2)} kg (${estimatedQty.toLocaleString()} pcs${avgNote})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
@@ -2868,14 +2909,18 @@ ${bakulLines}
                 </div>
                 <div class="text-[11px] text-slate-600">
                   Empty Bakul Tare: <strong>${tare.toFixed(2)} kg</strong> • Bakuls: <strong>${bakuls.length}</strong>
+                  ${h.notes ? `<div class="mt-0.5 text-slate-700 font-semibold">Notes: ${h.notes}</div>` : ''}
                 </div>
                 ${bakuls.length > 0 ? `
                   <div class="flex flex-wrap gap-1.5 pt-1">
-                    ${bakuls.map((g, bi) => `
+                    ${bakuls.map((g, bi) => {
+                      const bAvg = Array.isArray(h.bakulAvgWeightsG) && h.bakulAvgWeightsG[bi] ? ` • Avg ${Number(h.bakulAvgWeightsG[bi]).toFixed(2)}g` : '';
+                      const bPcs = Array.isArray(h.bakulEstimatedQtys) && h.bakulEstimatedQtys[bi] ? ` (${Number(h.bakulEstimatedQtys[bi]).toLocaleString()} pcs)` : '';
+                      return `
                       <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700">
-                        B${bi + 1}: ${Number(g).toFixed(2)}kg (Net ${(Number(g) - tare).toFixed(2)}kg)
+                        B${bi + 1}: ${Number(g).toFixed(2)}kg (Net ${(Number(g) - tare).toFixed(2)}kg${bAvg}${bPcs})
                       </span>
-                    `).join('')}
+                    `;}).join('')}
                   </div>
                 ` : ''}
               </div>
@@ -3154,8 +3199,8 @@ ${lines || 'No sales records in this range.'}`;
       } else if (log.type === 'harvest') {
         badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 text-[10px] font-extrabold">HARVEST</span>`;
         detailHtml = `
-          <div class="text-xs font-extrabold text-slate-900">Net Harvest: <span class="text-cyan-700">${Number(log.totalNetKg).toFixed(2)} kg</span> (${Number(log.estimatedQty).toLocaleString()} pcs)</div>
-          <div class="text-[11px] text-slate-500">${Array.isArray(log.bakuls) ? log.bakuls.length : 0} bakuls • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg</div>
+          <div class="text-xs font-extrabold text-slate-900">Net Harvest: <span class="text-cyan-700">${Number(log.totalNetKg).toFixed(2)} kg</span> (${Number(log.estimatedQty).toLocaleString()} pcs${log.avgWeightG ? ` • Avg ${Number(log.avgWeightG).toFixed(2)}g` : ''})</div>
+          <div class="text-[11px] text-slate-500">${Array.isArray(log.bakuls) ? log.bakuls.length : 0} bakuls • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg${log.notes ? ` • ${log.notes}` : ''}</div>
         `;
       } else if (log.type === 'sales') {
         badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">SALES • LORRY ${log.lorryNo}</span>`;
