@@ -1682,6 +1682,13 @@
       const selectedPond = getPondById(selectedPondId) || visiblePonds[0];
       const feedCalc = calculatePondDailyFeed(selectedPond);
       const dateVal = feedingFormDraft.date || todayDateISO();
+      const multPct = (selectedPond.feedMultiplierPct !== null && selectedPond.feedMultiplierPct !== '' && !isNaN(Number(selectedPond.feedMultiplierPct)))
+        ? Number(selectedPond.feedMultiplierPct)
+        : 100;
+
+      const recAmKg = Number((feedCalc.requiredKg * 0.30).toFixed(3));
+      const recNoonKg = Number((feedCalc.requiredKg * 0.20).toFixed(3));
+      const recPmKg = Number(Math.max(0, feedCalc.requiredKg - recAmKg - recNoonKg).toFixed(3));
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1718,59 +1725,86 @@
                 </div>
               </div>
 
-              <!-- Recommended Daily Feed Card -->
-              <div class="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 flex items-center justify-between gap-2">
-                <div>
-                  <div class="text-[10px] font-extrabold uppercase text-amber-800">Required Daily Feed (${feedCalc.feedCode})</div>
-                  <div class="text-lg font-extrabold text-slate-900 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
-                  <div class="text-[10px] text-amber-900/80 font-semibold mt-0.5">${feedCalc.formulaExplanation}</div>
+              <!-- Recommended Daily Feed Card (30% AM / 20% Noon / 50% PM Breakdown) -->
+              <div class="p-4 rounded-3xl bg-emerald-900 text-white shadow-sm space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">Daily Required Feed (${multPct}%)</div>
+                    <div class="text-2xl font-extrabold text-amber-300 mt-0.5">${feedCalc.requiredKg.toFixed(3)} kg</div>
+                  </div>
+                  <button type="button" onclick="autoSplitFeedingSessions(${feedCalc.requiredKg})"
+                    class="px-3.5 py-2 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs text-center leading-tight shadow-xs shrink-0">
+                    Fill<br/>Recommended
+                  </button>
                 </div>
-                <button type="button" onclick="autoSplitFeedingSessions(${feedCalc.requiredKg})"
-                  class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] shadow-2xs shrink-0">
-                  Auto Split (3×)
-                </button>
+
+                <div class="text-[11px] text-emerald-100/90 font-medium leading-snug">
+                  ${feedCalc.formulaExplanation} ≈ ${feedCalc.requiredKg.toFixed(3)} kg
+                </div>
+
+                <div class="grid grid-cols-3 gap-2 pt-0.5">
+                  <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10 text-center">
+                    <div class="text-[10px] font-bold text-emerald-200">7–8 AM</div>
+                    <div class="text-[10px] font-semibold text-emerald-200/80">(30%)</div>
+                    <div class="text-xs sm:text-sm font-extrabold text-white mt-0.5">${recAmKg.toFixed(3)} kg</div>
+                  </div>
+                  <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10 text-center">
+                    <div class="text-[10px] font-bold text-emerald-200">12–1 PM</div>
+                    <div class="text-[10px] font-semibold text-emerald-200/80">(20%)</div>
+                    <div class="text-xs sm:text-sm font-extrabold text-white mt-0.5">${recNoonKg.toFixed(3)} kg</div>
+                  </div>
+                  <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10 text-center">
+                    <div class="text-[10px] font-bold text-emerald-200">6–7 PM</div>
+                    <div class="text-[10px] font-semibold text-emerald-200/80">(50%)</div>
+                    <div class="text-xs sm:text-sm font-extrabold text-white mt-0.5">${recPmKg.toFixed(3)} kg</div>
+                  </div>
+                </div>
               </div>
 
-              <!-- 3 Feeding Sessions -->
-              <div class="grid grid-cols-3 gap-2.5">
-                <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">7–8 AM (kg)</label>
-                  <input type="number" step="0.001" min="0" id="feed-am" value="${feedingFormDraft.am}" placeholder="0.000"
-                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
+              <!-- Confirm Actual Feed Given (kg) -->
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-slate-900">Confirm Actual Feed Given (kg)</span>
+                  <span class="text-xs font-extrabold text-emerald-700">Total: <span id="feed-total-preview">0.000 kg</span></span>
                 </div>
-                <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">12–1 PM (kg)</label>
-                  <input type="number" step="0.001" min="0" id="feed-noon" value="${feedingFormDraft.noon}" placeholder="0.000"
-                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
-                </div>
-                <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">6–7 PM (kg)</label>
-                  <input type="number" step="0.001" min="0" id="feed-pm" value="${feedingFormDraft.pm}" placeholder="0.000"
-                    oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
-                    class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold placeholder:text-slate-400" />
+
+                <!-- 3 Feeding Sessions -->
+                <div class="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-slate-700 mb-1">7–8 AM (kg)</label>
+                    <input type="number" step="0.001" min="0" id="feed-am" value="${feedingFormDraft.am}" placeholder="e.g. ${recAmKg.toFixed(3)}"
+                      oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold text-center placeholder:text-slate-400" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-slate-700 mb-1">12–1 PM (kg)</label>
+                    <input type="number" step="0.001" min="0" id="feed-noon" value="${feedingFormDraft.noon}" placeholder="e.g. ${recNoonKg.toFixed(3)}"
+                      oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold text-center placeholder:text-slate-400" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-slate-700 mb-1">6–7 PM (kg)</label>
+                    <input type="number" step="0.001" min="0" id="feed-pm" value="${feedingFormDraft.pm}" placeholder="e.g. ${recPmKg.toFixed(3)}"
+                      oninput="captureFeedingFormDraft(); recalcFeedingTotal();"
+                      class="w-full px-3 py-2.5 rounded-2xl border border-slate-300 text-xs font-extrabold text-center placeholder:text-slate-400" />
+                  </div>
                 </div>
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                <div>
-                  <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feeding Status</label>
+              <!-- Feed Status & Confirm & Sync -->
+              <div>
+                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Feed Status</label>
+                <div class="grid grid-cols-2 gap-2.5 items-center">
                   <select id="feed-status" onchange="captureFeedingFormDraft()"
-                    class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
-                    <option value="Complete" ${feedingFormDraft.status === 'Complete' ? 'selected' : ''}>Complete</option>
+                    class="w-full px-3.5 py-3 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold">
+                    <option value="Complete" ${feedingFormDraft.status === 'Complete' ? 'selected' : ''}>Complete (100%)</option>
                     <option value="Partial / In Progress" ${feedingFormDraft.status !== 'Complete' ? 'selected' : ''}>Partial / In Progress</option>
                   </select>
-                </div>
-                <div class="p-3.5 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
-                  <span class="text-[10px] font-bold uppercase text-slate-400">Total Fed Today</span>
-                  <span id="feed-total-preview" class="text-lg font-extrabold text-amber-300">0.000 kg</span>
+                  <button type="submit" class="w-full py-3 rounded-2xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5">
+                    <i class="fa-solid fa-check-double"></i> Confirm & Sync
+                  </button>
                 </div>
               </div>
-
-              <button type="submit" class="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2">
-                <i class="fa-solid fa-cloud-arrow-up"></i> Submit Feeding Log & Sync Dropbox
-              </button>
             </form>
           </div>
 
@@ -1801,11 +1835,12 @@
     }
 
     function autoSplitFeedingSessions(requiredKg) {
-      const third = Number((requiredKg / 3).toFixed(3));
-      const rem = Number((requiredKg - third * 2).toFixed(3));
-      feedingFormDraft.am = third.toFixed(3);
-      feedingFormDraft.noon = third.toFixed(3);
-      feedingFormDraft.pm = Math.max(0, rem).toFixed(3);
+      const amKg = Number((requiredKg * 0.30).toFixed(3));
+      const noonKg = Number((requiredKg * 0.20).toFixed(3));
+      const pmKg = Number(Math.max(0, requiredKg - amKg - noonKg).toFixed(3));
+      feedingFormDraft.am = amKg.toFixed(3);
+      feedingFormDraft.noon = noonKg.toFixed(3);
+      feedingFormDraft.pm = pmKg.toFixed(3);
       feedingFormDraft.status = 'Complete';
       renderActiveView();
     }
