@@ -456,7 +456,7 @@
 
   <!-- ======================================================================= -->
   <!-- JAVASCRIPT APPLICATION ENGINE                                           -->
-  <!-- ======================================================================= -->
+  <!-- ========================================================================= -->
   <script>
     // =========================================================================
     // 1. CONSTANTS & CLEAN DEFAULT FARM DATA MODEL (NEVER OVERWRITES CLOUD)
@@ -640,6 +640,16 @@
           p.ageDays = computed;
           changed = true;
         }
+        if (p.stage === 'Nursery') {
+          const hasSampling = Array.isArray(stateObj.logs) && stateObj.logs.some(l => l.pondId === p.id && l.type === 'sampling');
+          if (!hasSampling) {
+            const formulaWt = getNurseryFormulaParams(computed).avgWeightG;
+            if (Number(p.avgWeightG) !== formulaWt) {
+              p.avgWeightG = formulaWt;
+              changed = true;
+            }
+          }
+        }
       });
       return changed;
     }
@@ -672,9 +682,12 @@
     function getPondLiveMetrics(pond) {
       const intakeQty = Math.max(0, parseInt(pond.intakeQty, 10) || 0);
       const pondLogs = appState.logs.filter(l => l.pondId === pond.id);
+      const effectiveAge = getEffectivePondAgeDays(pond);
 
       const samplingLogs = pondLogs.filter(l => l.type === 'sampling');
-      let latestAvgWeightG = Number(pond.avgWeightG) || 0.05;
+      let latestAvgWeightG = pond.stage === 'Nursery'
+        ? getNurseryFormulaParams(effectiveAge).avgWeightG
+        : (Number(pond.avgWeightG) || 0.05);
       if (samplingLogs.length > 0) {
         const sortedSamp = [...samplingLogs].sort((a, b) => {
           const d = (b.date || '').localeCompare(a.date || '');
@@ -3618,7 +3631,7 @@ ${lines || 'No sales records in this range.'}`;
       appState.cycles = appState.cycles.filter(c => c.id !== cycleId);
       confirmDeleteCycleId = null;
       ensureValidCycleFilter();
-      showToast('Cycle deleted & synced.', 'success');
+      showToast('Cycle deleted & synced.', 'info');
       renderTopBarAndCyclePills();
       renderActiveView();
       await pushToDropbox(false);
@@ -3888,10 +3901,21 @@ ${lines || 'No sales records in this range.'}`;
       } else if (field === 'baseAgeDays') {
         pond.baseAgeDays = Math.max(1, parseInt(rawVal, 10) || 1);
         pond.ageDays = getEffectivePondAgeDays(pond);
+        if (pond.stage === 'Nursery') {
+          pond.avgWeightG = getNurseryFormulaParams(pond.ageDays).avgWeightG;
+        }
       } else if (field === 'ageUpdatedDate') {
         pond.ageUpdatedDate = rawVal || todayDateISO();
         pond.ageBaseDate = pond.ageUpdatedDate;
         pond.ageDays = getEffectivePondAgeDays(pond);
+        if (pond.stage === 'Nursery') {
+          pond.avgWeightG = getNurseryFormulaParams(pond.ageDays).avgWeightG;
+        }
+      } else if (field === 'stage') {
+        pond.stage = rawVal;
+        if (pond.stage === 'Nursery') {
+          pond.avgWeightG = getNurseryFormulaParams(getEffectivePondAgeDays(pond)).avgWeightG;
+        }
       } else if (field === 'avgWeightG') {
         pond.avgWeightG = parseFloat(rawVal) || 1.0;
       } else {
