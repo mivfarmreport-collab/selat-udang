@@ -547,7 +547,7 @@
     let harvestBakulAvgWeights = [''];
     let harvestFormDraft = { date: '', pondId: '', emptyBakul: '', notes: '' };
     let salesBakulWeights = [''];
-    let salesFormDraft = { date: '', lorryNo: '', cycleId: '', emptyBakul: '' };
+    let salesFormDraft = { date: '', lorryNo: '', cycleId: '', emptyBakul: '', notes: '' };
 
     // Inline editing & auth state
     let editingCycleId = null;
@@ -2298,6 +2298,14 @@
                 </div>
               </div>
 
+              <!-- Optional Details / Notes Input Before Submit Button -->
+              <div>
+                <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Details / Notes (Optional)</label>
+                <input type="text" id="sales-notes" value="${salesFormDraft.notes || ''}" placeholder="Add buyer details, grade, or remarks..."
+                  oninput="captureSalesFormDraft()"
+                  class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs font-semibold placeholder:text-slate-400" />
+              </div>
+
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button type="button" onclick="submitSalesForm(event, 'print')" class="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs shadow flex items-center justify-center gap-2">
                   <i class="fa-solid fa-print"></i> Print/PDF
@@ -2339,10 +2347,15 @@
                         Net Sales: <span class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</span>
                         <span class="text-[11px] font-semibold text-slate-500">(${bakulCount} bakul${bakulCount === 1 ? '' : 's'} • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg)</span>
                       </div>
+                      ${log.notes ? `<div class="text-[11px] font-semibold text-slate-600">Notes: ${log.notes}</div>` : ''}
                     </div>
 
-                    <!-- Right-Side Actions: Amend (Password), Delete (Password), Print/PDF -->
-                    <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <!-- Right-Side Actions: Share Details, Amend (Password), Delete (Password), Print/PDF -->
+                    <div class="flex items-center gap-1.5 flex-wrap justify-end shrink-0 self-end sm:self-center">
+                      <button type="button" onclick="shareSalesLogById('${log.id}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center gap-1 shadow-2xs">
+                        <i class="fa-brands fa-whatsapp"></i> Share
+                      </button>
                       <button type="button" onclick="requestLogAuth('edit', '${log.id}')"
                         class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-extrabold text-slate-700 flex items-center gap-1 shadow-2xs">
                         <i class="fa-solid fa-pen-to-square text-emerald-700"></i> Amend
@@ -2366,6 +2379,26 @@
       recalcSalesTotals();
     }
 
+    function shareSalesLogById(logId) {
+      const log = appState.logs.find(l => l.id === logId && l.type === 'sales');
+      if (!log) return;
+      const cycleName = getCycleById(log.cycleId).name;
+      const tare = Number(log.emptyBakulKg) || 0;
+      const bakuls = Array.isArray(log.bakuls) ? log.bakuls : [];
+      const bakulLines = bakuls
+        .map((g, idx) => `Bakul #${idx + 1}: ${(Number(g) - tare).toFixed(2)} kg`)
+        .join('\n');
+
+      const msg =
+`*UDANG GALAH SALES REPORT*
+Date: ${log.date}
+Cycle: ${cycleName}
+Lorry No: *${log.lorryNo}*
+Total Bakuls: ${bakuls.length}
+${bakulLines ? `${bakulLines}\n` : ''}*TOTAL NET WEIGHT: ${Number(log.totalNetKg).toFixed(2)} kg*${log.notes ? `\nNotes: ${log.notes}` : ''}`;
+      shareTextToWhatsApp(msg);
+    }
+
     function printSalesLogById(logId) {
       const log = appState.logs.find(l => l.id === logId && l.type === 'sales');
       if (!log) return;
@@ -2380,7 +2413,8 @@
         cycleName,
         emptyBakulKg: Number(log.emptyBakulKg) || 0,
         bakuls,
-        totalNetKg: Number(log.totalNetKg) || 0
+        totalNetKg: Number(log.totalNetKg) || 0,
+        notes: log.notes || ''
       });
     }
 
@@ -2389,10 +2423,12 @@
       const lorryEl = document.getElementById('sales-lorry');
       const cycleEl = document.getElementById('sales-cycle');
       const emptyEl = document.getElementById('sales-empty-bakul');
+      const notesEl = document.getElementById('sales-notes');
       if (dateEl) salesFormDraft.date = dateEl.value;
       if (lorryEl) salesFormDraft.lorryNo = lorryEl.value;
       if (cycleEl) salesFormDraft.cycleId = cycleEl.value;
       if (emptyEl) salesFormDraft.emptyBakul = emptyEl.value;
+      if (notesEl) salesFormDraft.notes = notesEl.value;
     }
 
     function addSalesBakulRow() {
@@ -2496,6 +2532,12 @@
             </tfoot>
           </table>
 
+          ${record.notes ? `
+            <div style="padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 12px; margin-bottom: 16px;">
+              <strong>Details / Notes:</strong> ${record.notes}
+            </div>
+          ` : ''}
+
           <div style="display: flex; justify-content: space-between; margin-top: 36px; font-size: 11px; color: #475569;">
             <div style="width: 42%; border-top: 1px solid #94a3b8; padding-top: 6px;">Prepared By (Farm Staff)</div>
             <div style="width: 42%; border-top: 1px solid #94a3b8; padding-top: 6px; text-align: right;">Driver / Buyer Signature (${record.lorryNo})</div>
@@ -2522,6 +2564,7 @@
       const lorryNo = (document.getElementById('sales-lorry').value || '').trim().toUpperCase();
       const cycleId = document.getElementById('sales-cycle').value;
       const emptyBakulKg = parseFloat(document.getElementById('sales-empty-bakul').value) || 0;
+      const notes = (document.getElementById('sales-notes')?.value || '').trim();
 
       if (!lorryNo) {
         showToast('Please enter the Lorry Number.', 'error');
@@ -2549,11 +2592,12 @@
         emptyBakulKg,
         bakuls: validBakuls,
         totalNetKg,
+        ...(notes ? { notes } : {}),
         createdAt: new Date().toISOString()
       });
 
       salesBakulWeights = [''];
-      salesFormDraft = { date: todayDateISO(), lorryNo: '', cycleId: cycleId, emptyBakul: '' };
+      salesFormDraft = { date: todayDateISO(), lorryNo: '', cycleId: cycleId, emptyBakul: '', notes: '' };
       showToast(`Sales record saved (${totalNetKg.toFixed(2)} kg • Lorry ${lorryNo})`, 'success');
       renderActiveView();
       await pushToDropbox(false);
@@ -2565,7 +2609,8 @@
           cycleName,
           emptyBakulKg,
           bakuls: validBakuls,
-          totalNetKg
+          totalNetKg,
+          notes
         });
       } else if (actionMode === 'whatsapp') {
         const bakulLines = validBakuls
@@ -2577,7 +2622,7 @@ Date: ${date}
 Lorry No: *${lorryNo}*
 Total Bakuls: ${validBakuls.length}
 ${bakulLines}
-*TOTAL NET WEIGHT: ${totalNetKg.toFixed(2)} kg*`;
+*TOTAL NET WEIGHT: ${totalNetKg.toFixed(2)} kg*${notes ? `\nNotes: ${notes}` : ''}`;
         shareTextToWhatsApp(msg);
       }
     }
@@ -3254,7 +3299,7 @@ ${lines || 'No sales records in this range.'}`;
         badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">SALES • LORRY ${log.lorryNo}</span>`;
         detailHtml = `
           <div class="text-xs font-extrabold text-slate-900">Net Sales: <span class="text-indigo-700">${Number(log.totalNetKg).toFixed(2)} kg</span> (${Array.isArray(log.bakuls) ? log.bakuls.length : 0} bakuls)</div>
-          <div class="text-[11px] text-slate-500">Lorry: ${log.lorryNo} • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg</div>
+          <div class="text-[11px] text-slate-500">Lorry: ${log.lorryNo} • Tare: ${Number(log.emptyBakulKg || 0).toFixed(2)} kg${log.notes ? ` • ${log.notes}` : ''}</div>
         `;
       }
 
